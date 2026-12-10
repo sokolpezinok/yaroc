@@ -104,9 +104,13 @@ impl CellularNodeStatus {
         self.battery_percentage = Some(percent);
     }
 
-    /// Updates the signal state and update timestamp upon a connection event.
-    pub fn mqtt_connect_update(&mut self, signal_info: CellSignalInfo, now: DateTime<FixedOffset>) {
-        self.state = Some(signal_info);
+    /// Updates the signal state and update timestamp upon a status update.
+    pub fn mqtt_connect_update(
+        &mut self,
+        signal_info: Option<CellSignalInfo>,
+        now: DateTime<FixedOffset>,
+    ) {
+        self.state = signal_info;
         self.last_update = Some(now);
     }
 
@@ -406,9 +410,7 @@ impl FleetState {
         match &log_message {
             CellularLogMessage::MCH(mch_log) => {
                 let mch = &mch_log.mini_call_home;
-                if let Some(signal_info) = mch.signal_info {
-                    status.mqtt_connect_update(signal_info, now);
-                }
+                status.mqtt_connect_update(mch.signal_info, now);
                 if let Some(batt_mv) = mch.batt_mv {
                     status.update_voltage(batt_mv);
                 }
@@ -775,6 +777,49 @@ mod test_punch {
         std::assert_matches!(log_message, CellularLogMessage::Disconnected { .. });
         let node_infos = state.node_infos();
         assert_eq!(node_infos.len(), 1);
+        assert_eq!(node_infos[0].signal_info, SignalInfo::Unknown);
+    }
+
+    #[test]
+    fn test_cellular_status_without_signal_info() {
+        let mut state = FleetState::new(
+            vec![("spe01".to_owned(), MacAddress::default())],
+            Duration::from_secs(1),
+            Duration::from_secs(600),
+        );
+        let tz = FixedOffset::east_opt(3600).unwrap();
+        let t1 = DateTime::parse_from_rfc3339("2026-06-19T10:00:00+01:00").unwrap();
+        let t2 = DateTime::parse_from_rfc3339("2026-06-19T10:01:00+01:00").unwrap();
+
+        // Non-cellular / unattached MiniCallHome sets last_update even without signal_info
+        let status_no_sig = Status {
+            msg: Some(Msg::MiniCallHome(MiniCallHome {
+                cpu_temperature: 44.5,
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; status_no_sig.encoded_len()];
+        status_no_sig.encode(&mut buf.as_mut_slice()).unwrap();
+        state.status_update(&buf, MacAddress::default(), t1).unwrap();
+
+        let node_infos = state.node_infos();
+        assert_eq!(node_infos[0].last_update, Some(t1));
+        assert_eq!(node_infos[0].signal_info, SignalInfo::Unknown);
+
+        // If previously connected, a subsequent signal-less MiniCallHome clears stale signal_info
+        state.cellular_node_status(MacAddress::default()).state =
+            Some(yaroc_common::status::CellSignalInfo {
+                network_type: yaroc_common::status::CellNetworkType::LteM,
+                rsrp_dbm: -85,
+                snr_cb: 100,
+                cellid: None,
+            });
+        let now = t2.with_timezone(&tz);
+        state.status_update(&buf, MacAddress::default(), now).unwrap();
+
+        let node_infos = state.node_infos();
+        assert_eq!(node_infos[0].last_update, Some(now));
         assert_eq!(node_infos[0].signal_info, SignalInfo::Unknown);
     }
 

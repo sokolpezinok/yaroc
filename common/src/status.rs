@@ -140,7 +140,17 @@ impl CellSignalInfo {
                     SignalStrength::Weak
                 }
             }
-            CellNetworkType::Umts => todo!(),
+            CellNetworkType::Umts => {
+                if self.rsrp_dbm >= -75 {
+                    SignalStrength::Excellent
+                } else if self.rsrp_dbm >= -85 {
+                    SignalStrength::Good
+                } else if self.rsrp_dbm >= -95 {
+                    SignalStrength::Fair
+                } else {
+                    SignalStrength::Weak
+                }
+            }
             CellNetworkType::Unknown => SignalStrength::Fair,
         }
     }
@@ -299,20 +309,33 @@ impl TryFrom<MiniCallHomeProto<'_>> for MiniCallHome {
             EnumValue::Known(network_type) => network_type.into(),
             EnumValue::Unknown(_) => CellNetworkType::Unknown,
         };
-        let signal_info = CellSignalInfo {
-            network_type,
-            rsrp_dbm: i16::try_from(value.rsrp_dbm).map_err(|_| Error::ValueError)?,
-            snr_cb: i16::try_from(value.signal_snr_cb).map_err(|_| Error::ValueError)?,
-            cellid: if value.cellid > 0 {
-                Some(value.cellid)
-            } else {
-                None
-            },
+        let signal_info = if value.rsrp_dbm == 0
+            && value.signal_snr_cb == 0
+            && network_type == CellNetworkType::Unknown
+            && value.cellid == 0
+        {
+            None
+        } else {
+            Some(CellSignalInfo {
+                network_type,
+                rsrp_dbm: i16::try_from(value.rsrp_dbm).map_err(|_| Error::ValueError)?,
+                snr_cb: i16::try_from(value.signal_snr_cb).map_err(|_| Error::ValueError)?,
+                cellid: if value.cellid > 0 {
+                    Some(value.cellid)
+                } else {
+                    None
+                },
+            })
+        };
+        let batt_mv = if value.millivolts > 0 {
+            Some(u16::try_from(value.millivolts).map_err(|_| Error::ValueError)?)
+        } else {
+            None
         };
 
         Ok(Self {
-            signal_info: Some(signal_info),
-            batt_mv: Some(value.millivolts as u16),
+            signal_info,
+            batt_mv,
             cpu_temperature: Some(value.cpu_temperature),
             cpu_freq: Some(value.freq),
             timestamp,
@@ -459,5 +482,59 @@ mod test {
         assert_eq!(CellSignalInfo::format_snr(-5), ("-", 0, 5));
         assert_eq!(CellSignalInfo::format_snr(-45), ("-", 4, 5));
         assert_eq!(CellSignalInfo::format_snr(-130), ("-", 13, 0));
+    }
+
+    #[test]
+    fn test_signal_strength_umts() {
+        let mut info = CellSignalInfo {
+            network_type: CellNetworkType::Umts,
+            rsrp_dbm: -75,
+            snr_cb: 0,
+            cellid: None,
+        };
+        assert_eq!(info.signal_strength(), SignalStrength::Excellent);
+
+        info.rsrp_dbm = -76;
+        assert_eq!(info.signal_strength(), SignalStrength::Good);
+        info.rsrp_dbm = -85;
+        assert_eq!(info.signal_strength(), SignalStrength::Good);
+
+        info.rsrp_dbm = -86;
+        assert_eq!(info.signal_strength(), SignalStrength::Fair);
+        info.rsrp_dbm = -95;
+        assert_eq!(info.signal_strength(), SignalStrength::Fair);
+
+        info.rsrp_dbm = -96;
+        assert_eq!(info.signal_strength(), SignalStrength::Weak);
+    }
+
+    #[test]
+    fn test_mch_unset_proto_fields() {
+        let empty_proto = MiniCallHomeProto::default();
+        let mch: MiniCallHome = empty_proto.try_into().unwrap();
+        assert_eq!(mch.signal_info, None);
+        assert_eq!(mch.batt_mv, None);
+
+        // GSM / unknown network with real negative RSSI still populates signal_info
+        let gsm_proto = MiniCallHomeProto {
+            rsrp_dbm: -75,
+            ..Default::default()
+        };
+        let gsm_mch: MiniCallHome = gsm_proto.try_into().unwrap();
+        assert_eq!(
+            gsm_mch.signal_info,
+            Some(CellSignalInfo {
+                network_type: CellNetworkType::Unknown,
+                rsrp_dbm: -75,
+                snr_cb: 0,
+                cellid: None,
+            })
+        );
+
+        let overflow_batt = MiniCallHomeProto {
+            millivolts: 70_000,
+            ..Default::default()
+        };
+        assert!(MiniCallHome::try_from(overflow_batt).is_err());
     }
 }
