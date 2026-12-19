@@ -12,6 +12,7 @@ LteM: CellNetworkType
 NbIotEcl0: CellNetworkType
 NbIotEcl1: CellNetworkType
 NbIotEcl2: CellNetworkType
+Nr5g: CellNetworkType
 Removed: EventType
 Umts: CellNetworkType
 Unknown: EventType

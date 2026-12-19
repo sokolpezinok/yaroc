@@ -39,11 +39,8 @@ class SignalInfo:
     def __repr__(self):
         if self.type == NetworkType.Unknown:
             return "Unknown"
-        if self.type == NetworkType.Lte:
-            if self.snr is not None:
-                return f"{self.type} RSRP {self.rsrp:.0f}dBm, SNR {self.snr:.0f}dB"
-            else:
-                return f"{self.type} RSRP {self.rsrp:.0f}dBm"
+        if self.type in (NetworkType.Lte, NetworkType.Nr5g) and self.snr is not None:
+            return f"{self.type} RSRP {self.rsrp:.0f}dBm, SNR {self.snr:.0f}dB"
         return f"{self.type} RSRP {self.rsrp:.0f}dBm"
 
 
@@ -146,7 +143,7 @@ class ModemManager:
         nr5g = await interface.get_nr5g()
         if "rsrp" in nr5g:
             snr = None if "snr" not in nr5g else nr5g["snr"].value
-            return SignalInfo(NetworkType.Lte, nr5g["rsrp"].value, snr)
+            return SignalInfo(NetworkType.Nr5g, nr5g["rsrp"].value, snr)
 
         logging.error("Error getting signal strength")
         return SignalInfo(NetworkType.Unknown, None, None)
@@ -181,6 +178,8 @@ class ModemManager:
                     status.mini_call_home.network_type = CellNetworkType.Umts  # type: ignore
                 elif network_state.type == NetworkType.Lte:
                     status.mini_call_home.network_type = CellNetworkType.Lte  # type: ignore
+                elif network_state.type == NetworkType.Nr5g:
+                    status.mini_call_home.network_type = CellNetworkType.Nr5g  # type: ignore
 
                 cellid = await self.get_cellid(modems[0])
                 if cellid is not None:

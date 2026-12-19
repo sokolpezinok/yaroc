@@ -80,7 +80,7 @@ class RocClient(Client):
         oneof = status.WhichOneof("msg")
         if oneof == "mini_call_home":
             mch = status.mini_call_home
-            if mch.network_type == CellNetworkType.Lte:  # type: ignore
+            if mch.network_type in (CellNetworkType.Lte, CellNetworkType.Nr5g):  # type: ignore
                 network_type = "101"
             elif mch.network_type == CellNetworkType.Umts:  # type: ignore
                 network_type = "41"
