@@ -46,7 +46,7 @@ pub fn voltage_to_percent(mv: u16) -> u8 {
     0
 }
 
-/// Cell network type, currently only NB-IoT and LTE-M is supported
+/// Cell network type
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub enum CellNetworkType {
     #[default]
@@ -65,6 +65,8 @@ pub enum CellNetworkType {
     Umts,
     /// LTE
     Lte,
+    /// 5G NR
+    Nr5g,
 }
 
 impl From<proto::CellNetworkType> for CellNetworkType {
@@ -76,6 +78,7 @@ impl From<proto::CellNetworkType> for CellNetworkType {
             proto::CellNetworkType::NbIotEcl0 => CellNetworkType::NbIotEcl0,
             proto::CellNetworkType::NbIotEcl1 => CellNetworkType::NbIotEcl1,
             proto::CellNetworkType::NbIotEcl2 => CellNetworkType::NbIotEcl2,
+            proto::CellNetworkType::Nr5g => CellNetworkType::Nr5g,
             _ => CellNetworkType::Unknown,
         }
     }
@@ -116,6 +119,20 @@ impl CellSignalInfo {
         (sign, abs / 10, abs % 10)
     }
 
+    /// Maps RSRP (dBm) and SNR (cB) against `[Fair, Good, Excellent]` thresholds,
+    /// taking the lower tier of the two metrics.
+    fn rsrp_snr_strength(&self, rsrp: [i16; 3], snr: [i16; 3]) -> SignalStrength {
+        if self.rsrp_dbm >= rsrp[2] && self.snr_cb >= snr[2] {
+            SignalStrength::Excellent
+        } else if self.rsrp_dbm >= rsrp[1] && self.snr_cb >= snr[1] {
+            SignalStrength::Good
+        } else if self.rsrp_dbm >= rsrp[0] && self.snr_cb >= snr[0] {
+            SignalStrength::Fair
+        } else {
+            SignalStrength::Weak
+        }
+    }
+
     /// Returns the signal strength based on the network type and signal quality
     pub fn signal_strength(&self) -> SignalStrength {
         match self.network_type {
@@ -128,18 +145,11 @@ impl CellSignalInfo {
             }
             CellNetworkType::NbIotEcl1 => SignalStrength::Fair,
             CellNetworkType::NbIotEcl2 => SignalStrength::Weak,
-            CellNetworkType::Lte | CellNetworkType::LteM => {
-                // TODO: might need different scale for LTE
-                if self.rsrp_dbm >= -95 && self.snr_cb >= 50 {
-                    SignalStrength::Excellent
-                } else if self.rsrp_dbm >= -105 && self.snr_cb >= 0 {
-                    SignalStrength::Good
-                } else if self.rsrp_dbm >= -115 && self.snr_cb >= -50 {
-                    SignalStrength::Fair
-                } else {
-                    SignalStrength::Weak
-                }
-            }
+            CellNetworkType::LteM => self.rsrp_snr_strength([-115, -105, -95], [-50, 0, 50]),
+            // Android AOSP CarrierConfigManager.sDefaults (status-bar RSRP + RSSNR thresholds)
+            CellNetworkType::Lte => self.rsrp_snr_strength([-118, -108, -98], [10, 50, 130]),
+            // Android AOSP CarrierConfigManager.sDefaults (status-bar SS-RSRP + SS-SINR thresholds)
+            CellNetworkType::Nr5g => self.rsrp_snr_strength([-90, -80, -65], [50, 150, 300]),
             CellNetworkType::Umts => {
                 if self.rsrp_dbm >= -75 {
                     SignalStrength::Excellent
@@ -169,6 +179,7 @@ impl defmt::Format for CellSignalInfo {
             CellNetworkType::LteM => "LTE-M",
             CellNetworkType::Umts => "UMTS",
             CellNetworkType::Lte => "LTE",
+            CellNetworkType::Nr5g => "5G",
             _ => "",
         };
         defmt::write!(fmt, " {}", network_type);
@@ -273,6 +284,7 @@ impl MiniCallHome {
             CellNetworkType::NbIotEcl0 => proto::CellNetworkType::NbIotEcl0,
             CellNetworkType::NbIotEcl1 => proto::CellNetworkType::NbIotEcl1,
             CellNetworkType::NbIotEcl2 => proto::CellNetworkType::NbIotEcl2,
+            CellNetworkType::Nr5g => proto::CellNetworkType::Nr5g,
             _ => proto::CellNetworkType::UnknownNetworkType,
         };
         Status {
@@ -351,6 +363,7 @@ mod test {
 
     use super::*;
     use crate::proto::status::Msg;
+    use femtopb::Message;
 
     #[test]
     fn test_mini_call_home_proto_conversion() {
@@ -435,6 +448,46 @@ mod test {
         info.rsrp_dbm = -120;
         info.snr_cb = -10;
         assert_eq!(info.signal_strength(), SignalStrength::Weak);
+    }
+
+    #[test]
+    fn test_signal_strength_lte() {
+        // CarrierConfigManager.sDefaults: RSRP [-118, -108, -98], RSSNR [10, 50, 130] cB
+        let mk = |rsrp_dbm, snr_cb| CellSignalInfo {
+            network_type: CellNetworkType::Lte,
+            rsrp_dbm,
+            snr_cb,
+            cellid: None,
+        };
+        assert_eq!(mk(-98, 130).signal_strength(), SignalStrength::Excellent);
+        // Asymmetric: capped by whichever of RSRP or SNR is worse
+        assert_eq!(mk(-80, 129).signal_strength(), SignalStrength::Good);
+        assert_eq!(mk(-99, 200).signal_strength(), SignalStrength::Good);
+        assert_eq!(mk(-108, 50).signal_strength(), SignalStrength::Good);
+        assert_eq!(mk(-108, 49).signal_strength(), SignalStrength::Fair);
+        assert_eq!(mk(-118, 10).signal_strength(), SignalStrength::Fair);
+        assert_eq!(mk(-119, 200).signal_strength(), SignalStrength::Weak);
+        assert_eq!(mk(-70, 9).signal_strength(), SignalStrength::Weak);
+        assert_eq!(mk(-70, 0).signal_strength(), SignalStrength::Weak);
+    }
+
+    #[test]
+    fn test_signal_strength_nr5g() {
+        // CarrierConfigManager.sDefaults: SS-RSRP [-90, -80, -65], SS-SINR [50, 150, 300] cB
+        let mk = |rsrp_dbm, snr_cb| CellSignalInfo {
+            network_type: CellNetworkType::Nr5g,
+            rsrp_dbm,
+            snr_cb,
+            cellid: None,
+        };
+        assert_eq!(mk(-65, 300).signal_strength(), SignalStrength::Excellent);
+        assert_eq!(mk(-60, 299).signal_strength(), SignalStrength::Good);
+        assert_eq!(mk(-66, 350).signal_strength(), SignalStrength::Good);
+        assert_eq!(mk(-80, 150).signal_strength(), SignalStrength::Good);
+        assert_eq!(mk(-80, 149).signal_strength(), SignalStrength::Fair);
+        assert_eq!(mk(-90, 50).signal_strength(), SignalStrength::Fair);
+        assert_eq!(mk(-91, 350).signal_strength(), SignalStrength::Weak);
+        assert_eq!(mk(-60, 0).signal_strength(), SignalStrength::Weak);
     }
 
     #[test]
@@ -530,6 +583,30 @@ mod test {
                 cellid: None,
             })
         );
+
+        // Wire round-trip preserves Nr5g
+        let mut nr5g_mch = MiniCallHome::default();
+        nr5g_mch.set_signal_info(CellSignalInfo {
+            network_type: CellNetworkType::Nr5g,
+            rsrp_dbm: -75,
+            snr_cb: 160,
+            cellid: None,
+        });
+        let status = nr5g_mch.to_proto();
+        let mut buf = std::vec![0u8; status.encoded_len()];
+        status.encode(&mut buf.as_mut_slice()).unwrap();
+        let decoded_status = Status::decode(&buf).unwrap();
+        let Msg::MiniCallHome(decoded_proto) = decoded_status.msg.unwrap() else {
+            panic!("Wrong proto type");
+        };
+        let decoded: MiniCallHome = decoded_proto.try_into().unwrap();
+        assert_eq!(decoded.signal_info, nr5g_mch.signal_info);
+
+        let overflow_snr = MiniCallHomeProto {
+            signal_snr_cb: 40_000,
+            ..Default::default()
+        };
+        assert!(MiniCallHome::try_from(overflow_snr).is_err());
 
         let overflow_batt = MiniCallHomeProto {
             millivolts: 70_000,

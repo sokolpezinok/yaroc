@@ -217,6 +217,7 @@ impl fmt::Display for MiniCallHomeLog {
                 CellNetworkType::LteM => "LTE-M",
                 CellNetworkType::Umts => "UMTS",
                 CellNetworkType::Lte => "LTE",
+                CellNetworkType::Nr5g => "5G",
                 _ => "",
             };
             write!(f, " {network_type:>7}")?;
@@ -315,6 +316,71 @@ mod test_logs {
         assert_eq!(
             format!("{log_message}"),
             "spe01 17:40:43: 51.5°C, RSRP  -87 SNR  7.0 NB ECL0, cell 27606E, 3.80V 60%, lat. 1.39s"
+        );
+    }
+
+    #[test]
+    fn test_cellular_nr5g() {
+        let timestamp = DateTime::parse_from_rfc3339("2024-01-29T17:40:43+01:00").unwrap();
+        let log_message = MiniCallHomeLog {
+            mini_call_home: yaroc_common::status::MiniCallHome {
+                signal_info: Some(CellSignalInfo {
+                    network_type: CellNetworkType::Nr5g,
+                    rsrp_dbm: -75,
+                    snr_cb: 160,
+                    cellid: Some(0x27606E),
+                }),
+                batt_mv: Some(3800),
+                cpu_temperature: Some(51.54),
+                timestamp: Some(timestamp),
+                ..Default::default()
+            },
+            host_info: HostInfo {
+                name: "spe01".into(),
+                mac_address: MacAddress::Full(0x1234),
+            },
+            latency: Duration::milliseconds(1390),
+        };
+        assert_eq!(
+            format!("{log_message}"),
+            "spe01 17:40:43: 51.5°C, RSRP  -75 SNR 16.0      5G, cell 27606E, 3.80V 60%, lat. 1.39s"
+        );
+    }
+
+    #[test]
+    fn test_cellular_logmessage_to_proto_preserves_nr5g() {
+        let timestamp = DateTime::parse_from_rfc3339("2024-01-29T17:40:43+01:00").unwrap();
+        let host_info = HostInfo::new("spe01", MacAddress::Full(0x1234));
+        let orig = CellularLogMessage::MCH(MiniCallHomeLog {
+            mini_call_home: yaroc_common::status::MiniCallHome {
+                signal_info: Some(CellSignalInfo {
+                    network_type: CellNetworkType::Nr5g,
+                    rsrp_dbm: -70,
+                    snr_cb: 160,
+                    cellid: Some(0x27606E),
+                }),
+                timestamp: Some(timestamp),
+                ..Default::default()
+            },
+            host_info: host_info.clone(),
+            latency: Duration::zero(),
+        });
+
+        let bytes = orig.to_proto().expect("MiniCallHome should serialize");
+        let decoded_status = Status::decode(&bytes).expect("Serialized status should decode");
+        let roundtripped =
+            CellularLogMessage::from_proto(decoded_status, host_info, Local::now().into())
+                .expect("Decoded status should parse");
+        let CellularLogMessage::MCH(mch_log) = roundtripped else {
+            panic!("Expected MCH variant");
+        };
+        let signal_info = mch_log.mini_call_home.signal_info.unwrap();
+        assert_eq!(signal_info.network_type, CellNetworkType::Nr5g);
+        assert_eq!(signal_info.rsrp_dbm, -70);
+        assert_eq!(signal_info.snr_cb, 160);
+        assert_eq!(
+            signal_info.signal_strength(),
+            yaroc_common::status::SignalStrength::Good
         );
     }
 

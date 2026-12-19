@@ -43,7 +43,7 @@ impl MchCsvRow {
                 (
                     format!("{:?}", signal_info.network_type),
                     signal_info.rsrp_dbm.to_string(),
-                    format!("{:.1}", signal_info.snr_cb as f32 / 10.0),
+                    format!("{:.1}", f32::from(signal_info.snr_cb) / 10.0),
                     signal_info.cellid.map_or_default(|id| format!("{id:X}")),
                 )
             } else {
@@ -175,6 +175,22 @@ mod tests {
         assert_eq!(
             row_full.to_string(),
             format!("{expected_ts},4200,100,24.5,LteM,-95,-2.5,ABCDEF")
+        );
+
+        let mch_nr5g = MiniCallHome {
+            timestamp: Some(ts),
+            signal_info: Some(CellSignalInfo {
+                network_type: CellNetworkType::Nr5g,
+                rsrp_dbm: -78,
+                snr_cb: 0,
+                cellid: None,
+            }),
+            ..Default::default()
+        };
+        let row_nr5g = MchCsvRow::from_mch(&mch_nr5g);
+        assert_eq!(
+            row_nr5g.to_string(),
+            format!("{expected_ts},,,,Nr5g,-78,0.0,")
         );
 
         let mch_empty = MiniCallHome::default();

@@ -31,6 +31,7 @@ enum CellNetworkType {
   NbIotEcl0 = 4;
   NbIotEcl1 = 5;
   NbIotEcl2 = 6;
+  Nr5g = 7;
 }
 
 message MiniCallHome {

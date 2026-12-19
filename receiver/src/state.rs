@@ -1061,7 +1061,7 @@ mod test_meshtastic {
         status.state = Some(CellSignalInfo {
             network_type: CellNetworkType::Lte,
             rsrp_dbm: -90,
-            snr_cb: 110,
+            snr_cb: 140,
             cellid: None,
         });
         assert_eq!(status.signal_strength(), SignalStrength::Excellent);

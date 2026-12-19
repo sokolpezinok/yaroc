@@ -125,7 +125,7 @@ pub fn geotag_mch_logs<W: Write>(
         let (rsrp, snr, ecl, cellid_str) = if let Some(ref info) = record.signal_info {
             (
                 info.rsrp_dbm.to_string(),
-                format!("{:.1}", info.snr_cb as f32 / 10.0),
+                format!("{:.1}", f32::from(info.snr_cb) / 10.0),
                 format!("{:?}", info.network_type),
                 info.cellid.map_or_else(|| "N/A".to_string(), |id| format!("{id:X}")),
             )
@@ -222,6 +222,15 @@ mod tests {
                 }),
             },
             MchRecord {
+                timestamp: DateTime::parse_from_rfc3339("2026-07-25T10:06:00Z").unwrap(),
+                signal_info: Some(CellSignalInfo {
+                    network_type: CellNetworkType::Nr5g,
+                    rsrp_dbm: -78,
+                    snr_cb: 0,
+                    cellid: None,
+                }),
+            },
+            MchRecord {
                 timestamp: DateTime::parse_from_rfc3339("2026-07-25T10:08:00Z").unwrap(),
                 signal_info: None,
             },
@@ -232,13 +241,17 @@ mod tests {
         let csv = String::from_utf8(buf).unwrap();
 
         let lines: Vec<&str> = csv.trim().lines().collect();
-        assert_eq!(lines.len(), 3);
+        assert_eq!(lines.len(), 4);
         assert_eq!(lines[0], "lat,lon,time,rsrp,snr,ecl,cellid");
         let expected_time1 = DateTime::parse_from_rfc3339("2026-07-25T10:05:00Z")
             .unwrap()
             .with_timezone(&Local)
             .to_rfc3339();
-        let expected_time2 = DateTime::parse_from_rfc3339("2026-07-25T10:08:00Z")
+        let expected_time2 = DateTime::parse_from_rfc3339("2026-07-25T10:06:00Z")
+            .unwrap()
+            .with_timezone(&Local)
+            .to_rfc3339();
+        let expected_time3 = DateTime::parse_from_rfc3339("2026-07-25T10:08:00Z")
             .unwrap()
             .with_timezone(&Local)
             .to_rfc3339();
@@ -246,6 +259,7 @@ mod tests {
             lines[1],
             format!("45,15,{expected_time1},-90,2.0,LteM,12ABCD")
         );
-        assert_eq!(lines[2], format!("48,18,{expected_time2},,,,N/A"));
+        assert_eq!(lines[2], format!("46,16,{expected_time2},-78,0.0,Nr5g,N/A"));
+        assert_eq!(lines[3], format!("48,18,{expected_time3},,,,N/A"));
     }
 }
