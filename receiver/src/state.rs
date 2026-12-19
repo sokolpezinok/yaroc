@@ -58,6 +58,8 @@ pub struct NodeInfo {
     pub signal_info: SignalInfo,
     /// Battery level in percent, if available.
     pub battery_percentage: Option<u8>,
+    /// CPU temperature in degrees Celsius, if available.
+    pub cpu_temperature: Option<f32>,
     /// List of punch codes (station IDs) collected by this node.
     pub codes: Vec<u16>,
     /// The timestamp of the last received status update.
@@ -75,6 +77,8 @@ pub struct CellularNodeStatus {
     state: Option<CellSignalInfo>,
     /// Current battery level of the node in percent.
     battery_percentage: Option<u8>,
+    /// Last reported CPU temperature in degrees Celsius.
+    cpu_temperature: Option<f32>,
     /// Set of station codes that have been punched through this node.
     codes: HashSet<u16>,
     /// Timestamp of the last received status update.
@@ -131,6 +135,7 @@ impl CellularNodeStatus {
             name: self.host_info.name.clone(),
             signal_info,
             battery_percentage: self.battery_percentage,
+            cpu_temperature: self.cpu_temperature,
             codes: self.codes.iter().copied().collect(),
             last_update: self.last_update,
             last_punch: self.last_punch,
@@ -225,6 +230,7 @@ impl MeshtasticNodeStatus {
             name: self.name.clone(),
             signal_info,
             battery_percentage: self.battery_percentage,
+            cpu_temperature: None,
             codes: self.codes.iter().copied().collect(),
             last_update: self.last_update,
             last_punch: self.last_punch,
@@ -414,6 +420,9 @@ impl FleetState {
                 if let Some(batt_mv) = mch.batt_mv {
                     status.update_voltage(batt_mv);
                 }
+                if let Some(temp) = mch.cpu_temperature.filter(|t| t.is_finite()) {
+                    status.cpu_temperature = Some(temp);
+                }
             }
             CellularLogMessage::Disconnected { .. } => {
                 status.disconnect(now);
@@ -571,7 +580,7 @@ impl FleetState {
     }
 
     /// Generates and sorts the `NodeInfo` summaries for all registered nodes.
-    fn node_infos(&self) -> Vec<NodeInfo> {
+    pub fn node_infos(&self) -> Vec<NodeInfo> {
         let mut res: Vec<_> = self
             .meshtastic_statuses
             .values()
@@ -742,6 +751,7 @@ mod test_punch {
             node_infos[0].battery_percentage,
             Some(voltage_to_percent(3847))
         );
+        assert_eq!(node_infos[0].cpu_temperature, Some(47.0));
         std::assert_matches!(node_infos[0].signal_info, SignalInfo::Cell(_));
     }
 

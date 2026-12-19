@@ -17,7 +17,7 @@ use crate::usb_serial_manager::UsbSerialManager;
 pub use crate::usb_serial_manager::{SportIdentConfig, UsbSerialConfig};
 use crate::{
     mqtt::{Message, MqttConfig, MqttReceiver},
-    state::{Event, FleetState},
+    state::{Event, FleetState, NodeInfo},
     system_info::MacAddress,
 };
 use yaroc_common::punch::SiPunch;
@@ -76,6 +76,11 @@ impl MessageHandler {
                 Event::DeviceEvent { added, device }
             }
         }
+    }
+
+    /// Returns the current `NodeInfo` summaries for all tracked nodes.
+    pub fn node_infos(&self) -> Vec<NodeInfo> {
+        self.fleet_state.node_infos()
     }
 
     /// Returns the next processed event from the active event sources.
