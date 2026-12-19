@@ -35,12 +35,9 @@ pub type OwnTemp = SoftdeviceTemp;
 /// A task that periodically updates the system info.
 #[embassy_executor::task]
 pub async fn sysinfo_update(mut temp: OwnTemp) -> ! {
-    // Initial commands to get measurements
-    COMMAND_CHANNEL.send(SendPunchCommand::SynchronizeTime).await;
-
     let temp_sender = TEMPERATURE.sender();
-    let mut temperature_ticker = Ticker::every(Duration::from_secs(120));
-    let mut time_sync_ticker = Ticker::every(Duration::from_secs(1800));
+    let mut temperature_ticker = Ticker::now_and_every(Duration::from_secs(120));
+    let mut time_sync_ticker = Ticker::now_and_every(Duration::from_secs(1800));
     loop {
         match select(temperature_ticker.next(), time_sync_ticker.next()).await {
             Either::First(()) => {
@@ -65,14 +62,14 @@ pub static MCH_SIGNAL: Signal<RawMutex, Instant> = Signal::new();
 /// * `minicallhome_interval`: The interval at which to trigger the `MiniCallHome` event.
 #[embassy_executor::task]
 pub async fn minicallhome_loop(minicallhome_interval: Duration) -> ! {
-    let mut mch_ticker = Ticker::every(minicallhome_interval);
+    let mut mch_ticker = Ticker::now_and_every(minicallhome_interval);
     loop {
+        mch_ticker.next().await;
         // We use Signal, so that MiniCallHome requests do not queue up. If we do not fulfill a few
         // requests, e.g. during a long network search, it's not a problem. There's no reason to
         // fulfill all skipped requests, it's important to send (at least) one ping with the latest
         // info.
         MCH_SIGNAL.signal(Instant::now());
-        mch_ticker.next().await;
     }
 }
 
@@ -93,8 +90,9 @@ pub async fn battery_update(mut saadc: Saadc<'static, 1>) -> ! {
     let battery_sender = BATTERY.sender();
 
     // TODO: take the interval as an argument
-    let mut ticker = Ticker::every(Duration::from_secs(120));
+    let mut ticker = Ticker::now_and_every(Duration::from_secs(120));
     loop {
+        ticker.next().await;
         saadc.sample(&mut buf).await;
         // WisBlock uses a 1.6667 voltage divider and 12-bit ADC with 3.0V reference.
         // The raw value is in buf[0].
@@ -102,6 +100,5 @@ pub async fn battery_update(mut saadc: Saadc<'static, 1>) -> ! {
         let mv = (f32::from(raw) * 1.220_703_1) as u16;
         info!("Battery voltage: {} mV", mv);
         battery_sender.send(BatteryInfo { mv });
-        ticker.next().await;
     }
 }
