@@ -281,8 +281,9 @@ pub struct FleetState {
     meshtastic_timeout: Duration,
     /// Timestamp when the node information list was last generated/sent.
     last_node_info_push: Instant,
-    /// Signal notifier triggered when a previously unseen node joins the network.
-    new_node: Notify,
+    /// Signal notifier triggered when node infos should be published immediately
+    /// (e.g., when a new node joins or a cellular node disconnects).
+    node_infos_notify: Notify,
     /// Timezone used for timestamps
     timezone: FixedOffset,
 }
@@ -298,7 +299,7 @@ impl Default for FleetState {
             node_infos_interval: Duration::from_secs(60),
             meshtastic_timeout: Duration::from_secs(600),
             last_node_info_push: Instant::now(),
-            new_node: Notify::new(),
+            node_infos_notify: Notify::new(),
             timezone: *Local::now().fixed_offset().offset(),
         }
     }
@@ -412,6 +413,7 @@ impl FleetState {
         let log_message =
             CellularLogMessage::from_proto(status_proto, self.resolve(mac_address), now)?;
 
+        let mut notify = false;
         let status = self.cellular_node_status(mac_address);
         match &log_message {
             CellularLogMessage::MCH(mch_log) => {
@@ -426,8 +428,12 @@ impl FleetState {
             }
             CellularLogMessage::Disconnected { .. } => {
                 status.disconnect(now);
+                notify = true;
             }
             CellularLogMessage::DeviceEvent { .. } => {}
+        }
+        if notify {
+            self.node_infos_notify.notify_one();
         }
         Ok(log_message)
     }
@@ -469,7 +475,8 @@ impl FleetState {
     fn msh_node_status(&mut self, host_info: &HostInfo) -> &mut MeshtasticNodeStatus {
         let mac_addr = host_info.mac_address;
         let status = self.meshtastic_statuses.entry(mac_addr).or_insert_with(|| {
-            self.new_node.notify_one();
+            info!("New Meshtastic node discovered: {}", host_info.name);
+            self.node_infos_notify.notify_one();
             MeshtasticNodeStatus::new(host_info.name.clone())
         });
         if let Some(key) = &status.timeout_key {
@@ -592,7 +599,7 @@ impl FleetState {
     }
 
     /// Async loop selection that publishes node info reports when the interval expires,
-    /// a new node joins, or a Meshtastic node times out.
+    /// a new node joins, a cellular node disconnects, or a Meshtastic node times out.
     pub async fn publish_node_infos(&mut self) -> Vec<NodeInfo> {
         let next_node_infos = self.last_node_info_push + self.node_infos_interval;
         tokio::select! {
@@ -606,9 +613,7 @@ impl FleetState {
                 }
             }
             _ = tokio::time::sleep_until(next_node_infos) => {}
-            _ = self.new_node.notified() => {
-                info!("New node discovered!");
-            }
+            _ = self.node_infos_notify.notified() => {}
         }
         self.last_node_info_push = Instant::now();
         self.node_infos()
@@ -627,7 +632,8 @@ impl FleetState {
     fn cellular_node_status(&mut self, mac_addr: MacAddress) -> &mut CellularNodeStatus {
         let host_info = self.resolve(mac_addr);
         self.cellular_statuses.entry(mac_addr).or_insert_with(|| {
-            self.new_node.notify_one();
+            info!("New cellular node discovered: {}", host_info.name);
+            self.node_infos_notify.notify_one();
             CellularNodeStatus::new(host_info)
         })
     }
@@ -755,8 +761,8 @@ mod test_punch {
         std::assert_matches!(node_infos[0].signal_info, SignalInfo::Cell(_));
     }
 
-    #[test]
-    fn test_cellular_disconnect() {
+    #[tokio::test(start_paused = true)]
+    async fn test_cellular_disconnect() {
         use yaroc_common::proto::Disconnected;
         let status = Status {
             msg: Some(Msg::Disconnected(Disconnected {
@@ -767,7 +773,7 @@ mod test_punch {
         };
         let mut state = FleetState::new(
             vec![("spe01".to_owned(), MacAddress::default())],
-            Duration::from_secs(1),
+            Duration::from_secs(60),
             Duration::from_secs(600),
         );
         // Pretend we were connected first
@@ -778,6 +784,8 @@ mod test_punch {
             snr_cb: 110,
             cellid: None,
         });
+        // Consume the initial new-node notification
+        state.publish_node_infos().await;
 
         let mut buffer = vec![0u8; status.encoded_len()];
         status.encode(&mut buffer.as_mut_slice()).unwrap();
@@ -785,7 +793,11 @@ mod test_punch {
         let now = Local::now().with_timezone(&tz);
         let log_message = state.status_update(&buffer, MacAddress::default(), now).unwrap();
         std::assert_matches!(log_message, CellularLogMessage::Disconnected { .. });
-        let node_infos = state.node_infos();
+
+        // Disconnect should trigger publish_node_infos immediately without waiting 60s
+        let node_infos = tokio::time::timeout(Duration::from_secs(1), state.publish_node_infos())
+            .await
+            .expect("publish_node_infos should trigger immediately on cellular disconnect");
         assert_eq!(node_infos.len(), 1);
         assert_eq!(node_infos[0].signal_info, SignalInfo::Unknown);
     }

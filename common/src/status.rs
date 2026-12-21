@@ -345,10 +345,16 @@ impl TryFrom<MiniCallHomeProto<'_>> for MiniCallHome {
             None
         };
 
+        let cpu_temperature = if value.cpu_temperature != 0.0 && value.cpu_temperature.is_finite() {
+            Some(value.cpu_temperature)
+        } else {
+            None
+        };
+
         Ok(Self {
             signal_info,
             batt_mv,
-            cpu_temperature: Some(value.cpu_temperature),
+            cpu_temperature,
             cpu_freq: Some(value.freq),
             timestamp,
             totaldatarx: value.totaldatarx,
@@ -567,6 +573,7 @@ mod test {
         let mch: MiniCallHome = empty_proto.try_into().unwrap();
         assert_eq!(mch.signal_info, None);
         assert_eq!(mch.batt_mv, None);
+        assert_eq!(mch.cpu_temperature, None);
 
         // GSM / unknown network with real negative RSSI still populates signal_info
         let gsm_proto = MiniCallHomeProto {
@@ -601,6 +608,26 @@ mod test {
         };
         let decoded: MiniCallHome = decoded_proto.try_into().unwrap();
         assert_eq!(decoded.signal_info, nr5g_mch.signal_info);
+        assert_eq!(decoded.cpu_temperature, None);
+
+        // Wire round-trip preserves non-zero cpu_temperature and omits NaN
+        let mut temp_mch = MiniCallHome::default();
+        temp_mch.set_cpu_temperature(42.5);
+        let status = temp_mch.to_proto();
+        let mut buf = std::vec![0u8; status.encoded_len()];
+        status.encode(&mut buf.as_mut_slice()).unwrap();
+        let Msg::MiniCallHome(decoded_proto) = Status::decode(&buf).unwrap().msg.unwrap() else {
+            panic!("Wrong proto type");
+        };
+        let decoded: MiniCallHome = decoded_proto.try_into().unwrap();
+        assert_eq!(decoded.cpu_temperature, Some(42.5));
+
+        let nan_temp = MiniCallHomeProto {
+            cpu_temperature: f32::NAN,
+            ..Default::default()
+        };
+        let decoded_nan: MiniCallHome = nan_temp.try_into().unwrap();
+        assert_eq!(decoded_nan.cpu_temperature, None);
 
         let overflow_snr = MiniCallHomeProto {
             signal_snr_cb: 40_000,
