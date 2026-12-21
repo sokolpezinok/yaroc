@@ -284,8 +284,8 @@ pub struct FleetState {
     /// Signal notifier triggered when node infos should be published immediately
     /// (e.g., when a new node joins or a cellular node disconnects).
     node_infos_notify: Notify,
-    /// Timezone used for timestamps
-    timezone: FixedOffset,
+    /// Optional fixed timezone offset used for timestamps (`None` uses the local timezone dynamically).
+    timezone: Option<FixedOffset>,
 }
 
 impl Default for FleetState {
@@ -300,7 +300,7 @@ impl Default for FleetState {
             meshtastic_timeout: Duration::from_secs(600),
             last_node_info_push: Instant::now(),
             node_infos_notify: Notify::new(),
-            timezone: *Local::now().fixed_offset().offset(),
+            timezone: None,
         }
     }
 }
@@ -328,8 +328,16 @@ impl FleetState {
 
     /// Sets the timezone offset to use.
     pub fn with_timezone(mut self, timezone: FixedOffset) -> Self {
-        self.timezone = timezone;
+        self.timezone = Some(timezone);
         self
+    }
+
+    /// Converts an arrival timestamp to the configured timezone, or preserves its local offset.
+    fn resolve_time(&self, now: DateTime<Local>) -> DateTime<FixedOffset> {
+        match self.timezone {
+            Some(tz) => now.with_timezone(&tz),
+            None => now.fixed_offset(),
+        }
     }
 
     /// Processes an incoming MQTT message and returns a parsed system event, if applicable.
@@ -343,22 +351,19 @@ impl FleetState {
     ) -> crate::Result<Option<Event>> {
         match mqtt_message {
             MqttMessage::CellularStatus(mac_address, now, payload) => self
-                .status_update(&payload, mac_address, now.with_timezone(&self.timezone))
+                .status_update(&payload, mac_address, self.resolve_time(now))
                 .map(|msg| Some(Event::CellularLog(msg))),
             MqttMessage::Punches(mac_address, now, payload) => self
-                .punches(&payload, mac_address, now.with_timezone(&self.timezone))
+                .punches(&payload, mac_address, self.resolve_time(now))
                 .map(|msg| Some(Event::SiPunches(msg))),
             MqttMessage::MeshtasticSerial(_, now, payload) => self
-                .msh_serial_service_envelope(&payload, now.with_timezone(&self.timezone))
+                .msh_serial_service_envelope(&payload, self.resolve_time(now))
                 .map(|(msg, envelope)| Some(Event::SiPunchesMeshtastic(msg, envelope))),
-            MqttMessage::MeshtasticStatus(recv_mac_address, now, payload) => {
-                self.msh_status_service_envelope(
-                    &payload,
-                    now.with_timezone(&self.timezone),
-                    recv_mac_address,
-                )
-                .map(|msg| msg.map(|(log, envelope)| Event::MeshtasticLog(log, Box::new(envelope))))
-            }
+            MqttMessage::MeshtasticStatus(recv_mac_address, now, payload) => self
+                .msh_status_service_envelope(&payload, self.resolve_time(now), recv_mac_address)
+                .map(|msg| {
+                    msg.map(|(log, envelope)| Event::MeshtasticLog(log, Box::new(envelope)))
+                }),
         }
     }
 
@@ -927,6 +932,38 @@ mod test_punch {
             assert_eq!(parsed_punch.time.offset(), &finland_tz);
         } else {
             panic!("Expected Event::SiPunches, got {:?}", event);
+        }
+    }
+
+    #[test]
+    fn test_default_timezone_preserves_incoming_local_offset() {
+        let mut state = FleetState::default();
+        let status = Status {
+            msg: Some(Msg::MiniCallHome(MiniCallHome {
+                cpu_temperature: 47.0,
+                time: Some(Timestamp {
+                    millis_epoch: 1_706_523_131_000,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let mut buffer = vec![0u8; status.encoded_len()];
+        status.encode(&mut buffer.as_mut_slice()).unwrap();
+
+        for rfc3339 in ["2026-01-15T12:00:00Z", "2026-07-15T12:00:00Z"] {
+            let local_now = DateTime::parse_from_rfc3339(rfc3339).unwrap().with_timezone(&Local);
+            let expected_offset = *local_now.fixed_offset().offset();
+            let msg = MqttMessage::CellularStatus(MacAddress::default(), local_now, buffer.clone());
+            let event = state.process_mqtt_message(msg).unwrap();
+            let Some(Event::CellularLog(CellularLogMessage::MCH(mch_log))) = event else {
+                panic!("Expected Event::CellularLog(CellularLogMessage::MCH), got {event:?}");
+            };
+            assert_eq!(
+                mch_log.mini_call_home.timestamp.unwrap().offset(),
+                &expected_offset
+            );
         }
     }
 }

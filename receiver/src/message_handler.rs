@@ -1,4 +1,4 @@
-use chrono::{FixedOffset, Local};
+use chrono::{DateTime, FixedOffset, Local};
 use futures::{
     FutureExt as _, StreamExt,
     future::BoxFuture,
@@ -36,11 +36,20 @@ pub struct MessageHandler {
     mqtt_receivers: Vec<MqttReceiver>,
     usb_serial_manager: Option<UsbSerialManager>,
     _usb_drop_guard: Option<DropGuard>,
-    timezone: FixedOffset,
+    timezone: Option<FixedOffset>,
     local_macs: HashSet<MacAddress>,
 }
 
 impl MessageHandler {
+    /// Returns the current timestamp in the configured timezone, or the system local timezone.
+    fn now(&self) -> DateTime<FixedOffset> {
+        let now = Local::now();
+        match self.timezone {
+            Some(tz) => now.with_timezone(&tz),
+            None => now.fixed_offset(),
+        }
+    }
+
     /// Spawns background tasks for USB serial device management if not already started.
     pub fn init(&mut self) {
         if let Some(usb_manager) = self.usb_serial_manager.take() {
@@ -52,7 +61,7 @@ impl MessageHandler {
         &mut self,
         service_envelope: ServiceEnvelope,
     ) -> crate::Result<Option<Event>> {
-        let now = Local::now().with_timezone(&self.timezone);
+        let now = self.now();
         let mac_address = MacAddress::try_from(service_envelope.gateway_id.as_str())?;
         self.local_macs.insert(mac_address);
         for mqtt_receiver in &self.mqtt_receivers {
@@ -68,7 +77,7 @@ impl MessageHandler {
     fn process_si_message(&self, msg: SportIdentMessage) -> Event {
         match msg {
             SportIdentMessage::RawPunch(raw_punch) => {
-                let now = Local::now().with_timezone(&self.timezone);
+                let now = self.now();
                 let punch = SiPunch::from_raw(raw_punch, now.date_naive(), now.offset());
                 Event::SiPunch(punch)
             }
@@ -135,7 +144,7 @@ pub struct MessageHandlerBuilder {
     fake_punch_config: Option<FakePunchConfig>,
     config: UsbSerialConfig,
     meshtastic_tcp: Option<String>,
-    timezone: FixedOffset,
+    timezone: Option<FixedOffset>,
 }
 
 impl Default for MessageHandlerBuilder {
@@ -148,7 +157,7 @@ impl Default for MessageHandlerBuilder {
             config: UsbSerialConfig::default(),
             meshtastic_tcp: None,
             fake_punch_config: None,
-            timezone: *Local::now().fixed_offset().offset(),
+            timezone: None,
         }
     }
 }
@@ -213,7 +222,7 @@ impl MessageHandlerBuilder {
 
     /// Sets the timezone offset to use.
     pub fn with_timezone(mut self, timezone: FixedOffset) -> Self {
-        self.timezone = timezone;
+        self.timezone = Some(timezone);
         self
     }
 
@@ -247,13 +256,14 @@ impl MessageHandlerBuilder {
             si_streams.push(stream.boxed());
         }
 
+        let mut fleet_state =
+            FleetState::new(self.dns, self.node_infos_interval, self.meshtastic_timeout);
+        if let Some(timezone) = self.timezone {
+            fleet_state = fleet_state.with_timezone(timezone);
+        }
+
         MessageHandler {
-            fleet_state: FleetState::new(
-                self.dns,
-                self.node_infos_interval,
-                self.meshtastic_timeout,
-            )
-            .with_timezone(self.timezone),
+            fleet_state,
             mesh_streams,
             si_streams,
             mqtt_streams,
@@ -324,7 +334,7 @@ mod tests {
                 mqtt_receivers: Vec::new(),
                 usb_serial_manager: None,
                 _usb_drop_guard: None,
-                timezone: *Local::now().fixed_offset().offset(),
+                timezone: None,
                 local_macs: HashSet::new(),
             };
             (handler, punch_tx, mesh_packet_tx, mqtt_tx)
@@ -506,6 +516,40 @@ mod tests {
                 );
             }
             _ => panic!("Expected Event::SiPunches"),
+        }
+    }
+
+    #[test]
+    fn test_message_handler_builder_default_timezone_preserves_local_offset() {
+        let mut handler = MessageHandlerBuilder::new().build();
+
+        for rfc3339 in ["2026-01-15T12:00:00Z", "2026-07-15T12:00:00Z"] {
+            let local_now = DateTime::parse_from_rfc3339(rfc3339).unwrap().with_timezone(&Local);
+            let expected_offset = *local_now.fixed_offset().offset();
+            let punch_time = DateTime::parse_from_rfc3339("2026-01-15T10:00:03.793+00:00").unwrap();
+            let punch = SiPunch::new_send_last_record(1715004, 47, punch_time, 2).raw;
+            let punches_slice: &[&[u8]] = &[&punch];
+            let punches = Punches {
+                punches: Repeated::from_slice(punches_slice),
+                ..Default::default()
+            };
+            let mut buf = vec![0u8; punches.encoded_len()];
+            punches.encode(&mut buf.as_mut_slice()).unwrap();
+
+            let event = handler
+                .fleet_state
+                .process_mqtt_message(crate::mqtt::Message::Punches(
+                    MacAddress::default(),
+                    local_now,
+                    buf,
+                ))
+                .expect("process_mqtt_message failed")
+                .expect("expected an Event");
+
+            let Event::SiPunches(punch_logs) = event else {
+                panic!("Expected Event::SiPunches");
+            };
+            assert_eq!(punch_logs[0].punch.time.offset(), &expected_offset);
         }
     }
 
