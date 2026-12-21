@@ -216,9 +216,9 @@ impl MeshtasticLog {
         tz.timestamp_opt(timestamp, 0).unwrap().fixed_offset()
     }
 
-    /// Creates a `DateTime<FixedOffset>` from a unix timestamp (seconds).
-    fn timestamp(posix_time: u32) -> DateTime<FixedOffset> {
-        Self::datetime_from_secs(i64::from(posix_time), &Local)
+    /// Creates a `DateTime<FixedOffset>` from a unix timestamp (seconds) in the given offset.
+    fn timestamp(posix_time: u32, offset: &FixedOffset) -> DateTime<FixedOffset> {
+        Self::datetime_from_secs(i64::from(posix_time), offset)
     }
 
     fn parse_telemetry(
@@ -227,7 +227,7 @@ impl MeshtasticLog {
         rssi_snr: Option<RssiSnr>,
         now: DateTime<FixedOffset>,
     ) -> Option<Self> {
-        let timestamp = Self::timestamp(telemetry.time);
+        let timestamp = Self::timestamp(telemetry.time, now.offset());
         match telemetry.variant {
             Some(telemetry::Variant::DeviceMetrics(metrics)) => Some(Self {
                 metrics: MshMetrics::Battery {
@@ -260,7 +260,7 @@ impl MeshtasticLog {
         now: DateTime<FixedOffset>,
         recv_position: Option<PositionName>,
     ) -> Option<Self> {
-        let timestamp = Self::timestamp(position.time);
+        let timestamp = Self::timestamp(position.time, now.offset());
         let position = Position {
             lat: position.latitude_i? as f32 / 10_000_000.,
             lon: position.longitude_i? as f32 / 10_000_000.,
@@ -422,6 +422,7 @@ impl fmt::Display for MeshtasticLog {
 #[cfg(test)]
 mod test_meshtastic {
     use super::*;
+    use crate::test_utils::decoded_service_envelope;
     use meshtastic::protobufs::{DeviceMetrics, EnvironmentMetrics, telemetry::Variant};
 
     fn telemetry_service_envelope(
@@ -435,21 +436,11 @@ mod test_meshtastic {
             time: timetamp_ms,
             variant: Some(telemetry_variant),
         };
-        let data = Data {
-            portnum: PortNum::TelemetryApp as i32,
-            payload: telemetry.encode_to_vec(),
-            ..Default::default()
-        };
-        let envelope = ServiceEnvelope {
-            packet: Some(MeshPacket {
-                from,
-                payload_variant: Some(PayloadVariant::Decoded(data.clone())),
-                rx_rssi,
-                rx_snr,
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
+        let mut envelope =
+            decoded_service_envelope(from, PortNum::TelemetryApp, telemetry.encode_to_vec(), "");
+        let packet = envelope.packet.as_mut().unwrap();
+        packet.rx_rssi = rx_rssi;
+        packet.rx_snr = rx_snr;
         envelope.encode_to_vec()
     }
 
@@ -615,6 +606,62 @@ mod test_meshtastic {
             log_message.metrics,
             MshMetrics::EnvironmentMetrics(47.0, 84.0)
         );
+    }
+
+    #[test]
+    fn test_telemetry_uses_now_timezone() {
+        let device_metrics = DeviceMetrics {
+            voltage: Some(3.87),
+            battery_level: Some(76),
+            ..Default::default()
+        };
+        // 2024-12-25T19:50:42Z
+        let message = telemetry_service_envelope(
+            0x123456,
+            Variant::DeviceMetrics(device_metrics),
+            1735156242,
+            -98,
+            4.0,
+        );
+        let dns = HashMap::from([(MacAddress::Meshtastic(0x123456), "yaroc1".to_owned())]);
+
+        for offset_secs in [5 * 3600 + 45 * 60, -4 * 3600] {
+            let tz = FixedOffset::east_opt(offset_secs).unwrap();
+            let now = DateTime::from_timestamp(1735156247, 0).unwrap().with_timezone(&tz);
+            let log_message = MeshtasticLog::from_service_envelope(&message, now, &dns, None)
+                .unwrap()
+                .unwrap();
+            assert_eq!(log_message.timestamp.offset(), &tz);
+            assert_eq!(log_message.latency, Duration::seconds(5));
+        }
+    }
+
+    #[test]
+    fn test_position_uses_now_timezone() {
+        let position = PositionProto {
+            latitude_i: Some(482_963_300),
+            longitude_i: Some(172_667_500),
+            altitude: Some(170),
+            time: 1735156242,
+            ..Default::default()
+        };
+        let message =
+            decoded_service_envelope(0x123456, PortNum::PositionApp, position.encode_to_vec(), "")
+                .encode_to_vec();
+        let dns = HashMap::from([(MacAddress::Meshtastic(0x123456), "yaroc1".to_owned())]);
+
+        for offset_secs in [5 * 3600 + 45 * 60, -4 * 3600] {
+            let tz = FixedOffset::east_opt(offset_secs).unwrap();
+            let now = DateTime::from_timestamp(1735156247, 0).unwrap().with_timezone(&tz);
+            let log_message = MeshtasticLog::from_service_envelope(&message, now, &dns, None)
+                .unwrap()
+                .unwrap();
+            assert_eq!(log_message.timestamp.offset(), &tz);
+            match log_message.metrics {
+                MshMetrics::Position(pos) => assert_eq!(pos.timestamp.offset(), &tz),
+                other => panic!("Expected MshMetrics::Position, got {other:?}"),
+            }
+        }
     }
 
     #[test]
