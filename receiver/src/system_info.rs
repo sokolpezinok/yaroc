@@ -1,7 +1,7 @@
 use crate::error::Error;
 use core::fmt;
 
-#[derive(Copy, Clone, Debug, Hash, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MacAddress {
     Meshtastic(u32),
     Full(u64),
