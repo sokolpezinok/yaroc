@@ -604,11 +604,7 @@ impl FleetState {
         self.meshtastic_statuses
             .iter()
             .map(|(&mac, status)| (mac, status.serialize()))
-            .chain(
-                self.cellular_statuses
-                    .iter()
-                    .map(|(&mac, status)| (mac, status.serialize())),
-            )
+            .chain(self.cellular_statuses.iter().map(|(&mac, status)| (mac, status.serialize())))
             .collect()
     }
 
