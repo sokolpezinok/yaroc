@@ -92,11 +92,6 @@ impl MessageHandler {
         self.fleet_state.node_info(mac_address)
     }
 
-    /// Returns `(MacAddress, NodeInfo)` pairs for all tracked nodes.
-    pub fn node_infos_by_mac(&self) -> Vec<(MacAddress, NodeInfo)> {
-        self.fleet_state.node_infos_by_mac()
-    }
-
     /// Returns the current `NodeInfo` summaries for all tracked nodes.
     pub fn node_infos(&self) -> Vec<NodeInfo> {
         self.fleet_state.node_infos()
