@@ -71,8 +71,11 @@ pub struct SiPunchLog {
     pub punch: SiPunch,
     pub latency_ms: f64,
     pub host_info: HostInfo,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rssi_dbm: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub snr: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub hop_count: Option<u32>,
 }
 
@@ -82,8 +85,11 @@ pub struct SiPunchLog {
 pub struct CellularLogPayload {
     pub mac_address: String,
     pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rsrp_dbm: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub snr: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub battery_percentage: Option<u32>,
 }
 
@@ -393,7 +399,7 @@ fn parse_timezone(tz: &str) -> std::result::Result<FixedOffset, String> {
 mod tests {
     use super::*;
     use yaroc_common::status::{CellNetworkType, CellSignalInfo, MiniCallHome};
-    use yaroc_receiver::logs::MiniCallHomeLog;
+    use yaroc_receiver::logs::{MiniCallHomeLog, SiPunchLog as SiPunchLogRs};
     use yaroc_receiver::state::{NodeInfo as NodeInfoRs, SignalInfo};
     use yaroc_receiver::system_info::HostInfo as HostInfoRs;
 
@@ -515,5 +521,48 @@ mod tests {
         let disc_obj = json["payload"][1].as_object().unwrap();
         assert!(!disc_obj.contains_key("cpuTemperature"));
         assert!(!disc_obj.contains_key("batteryPercentage"));
+    }
+
+    #[test]
+    fn test_cellular_log_omits_unset_optional_fields() {
+        let host_info = HostInfoRs {
+            name: "TestNode".to_string(),
+            mac_address: MacAddress::try_from("1234567890ab").unwrap(),
+        };
+        let js_event = MqttClient::convert_event(EventRs::CellularLog(CellularLogMessage::MCH(
+            MiniCallHomeLog {
+                mini_call_home: MiniCallHome::default(),
+                host_info,
+                latency: chrono::Duration::zero(),
+            },
+        )))
+        .unwrap();
+
+        let json = serde_json::to_value(&js_event).unwrap();
+        let payload = json["payload"].as_object().unwrap();
+        assert!(!payload.contains_key("rsrpDbm"));
+        assert!(!payload.contains_key("snr"));
+        assert!(!payload.contains_key("batteryPercentage"));
+    }
+
+    #[test]
+    fn test_si_punch_log_omits_unset_optional_fields() {
+        let ts = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
+        let js_event = MqttClient::convert_event(EventRs::SiPunches(vec![SiPunchLogRs {
+            punch: SiPunchRs::new_send_last_record(1715004, 31, ts, 2),
+            latency: chrono::Duration::milliseconds(250),
+            host_info: HostInfoRs {
+                name: "Control 31".to_string(),
+                mac_address: MacAddress::try_from("1234567890ab").unwrap(),
+            },
+            rssi_snr: None,
+        }]))
+        .unwrap();
+
+        let json = serde_json::to_value(&js_event).unwrap();
+        let payload = json["payload"][0].as_object().unwrap();
+        assert!(!payload.contains_key("rssiDbm"));
+        assert!(!payload.contains_key("snr"));
+        assert!(!payload.contains_key("hopCount"));
     }
 }
