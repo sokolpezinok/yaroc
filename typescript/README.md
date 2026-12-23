@@ -120,6 +120,8 @@ The callback passed to `client.start()` receives a `YarocEvent` union:
 | `{ type: 'MeshtasticLog' }` | `MeshtasticLogPayload` | Meshtastic radio packets (sender MAC address, gateway ID, channel, message text). |
 | `{ type: 'NodeInfos' }` | `NodeInfo[]` | Periodic status report of nodes (`signalStrength` 0–4 bars, battery %, CPU temperature, punch codes). |
 
+You can also look up a single node's latest state synchronously at any time via `client.getNodeInfo(macAddress)` (e.g. `client.getNodeInfo(event.payload.macAddress)` or `client.getNodeInfo(punchLog.hostInfo.macAddress)`) without waiting for the next `NodeInfos` event. It returns `null` until at least one message from that node has been received (even if configured in `dns`).
+
 ### Signal Strength (`SignalStrength`)
 
 `NodeInfo.signalStrength` is a numeric `SignalStrength` enum (`0`–`4`, matching the number of lit signal bars):

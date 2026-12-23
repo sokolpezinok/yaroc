@@ -4,6 +4,8 @@ import { MqttClient, NodeInfo, SignalStrength, YarocEvent } from '../index';
 
 test('MqttClient initializes and stops cleanly with valid timezone', async () => {
   const client = new MqttClient([], [], '+02:00');
+  assert.equal(client.getNodeInfo('1234567890ab'), null);
+  assert.equal(client.getNodeInfo('invalid-mac'), null);
 
   const firstEvent = await new Promise<YarocEvent>((resolve, reject) => {
     client.start((err, event) => {
@@ -16,6 +18,7 @@ test('MqttClient initializes and stops cleanly with valid timezone', async () =>
   });
 
   assert.deepEqual(firstEvent, { status: 'initialized' });
+  assert.equal(client.getNodeInfo('1234567890ab'), null);
   client.stop();
 });
 

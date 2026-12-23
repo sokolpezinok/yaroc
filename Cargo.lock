@@ -3389,6 +3389,7 @@ version = "0.1.4"
 dependencies = [
  "chrono",
  "env_logger",
+ "femtopb",
  "log",
  "meshtastic",
  "napi",

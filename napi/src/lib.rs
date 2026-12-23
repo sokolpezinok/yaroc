@@ -3,6 +3,8 @@ use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi_derive::napi;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use yaroc_receiver::logs::CellularLogMessage;
@@ -10,7 +12,7 @@ use yaroc_receiver::logs::CellularLogMessage;
 use chrono::FixedOffset;
 use yaroc_common::punch::SiPunch as SiPunchRs;
 use yaroc_common::status::SignalStrength as SignalStrengthRs;
-use yaroc_receiver::message_handler::MessageHandlerBuilder;
+use yaroc_receiver::message_handler::{MessageHandler, MessageHandlerBuilder};
 use yaroc_receiver::mqtt::MqttConfig as MqttConfigRs;
 use yaroc_receiver::state::Event as EventRs;
 use yaroc_receiver::system_info::MacAddress;
@@ -156,6 +158,7 @@ pub struct MqttClient {
     mqtt_configs: Vec<MqttConfig>,
     timezone: Option<String>,
     cancel_token: CancellationToken,
+    node_infos: Arc<Mutex<HashMap<MacAddress, NodeInfo>>>,
 }
 
 #[napi]
@@ -171,6 +174,7 @@ impl MqttClient {
             mqtt_configs,
             timezone,
             cancel_token: CancellationToken::new(),
+            node_infos: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -235,6 +239,7 @@ impl MqttClient {
         let mqtt_configs = self.mqtt_configs.clone();
         let cancel_token = self.cancel_token.clone();
         let timezone = self.timezone.clone();
+        let node_infos = self.node_infos.clone();
 
         napi::bindgen_prelude::spawn(async move {
             let dns = dns
@@ -287,17 +292,10 @@ impl MqttClient {
                 .run_until_cancelled(async move {
                     loop {
                         match handler.next_event().await {
-                            Ok(event) => {
-                                if let Some(js_event) = Self::convert_event(event)
-                                    && let Ok(js_val) = serde_json::to_value(&js_event)
-                                {
-                                    // TODO: emit Vec<SiPunchLog> as multiple events
-                                    tsfn.call(Ok(Ok(js_val)), ThreadsafeFunctionCallMode::Blocking);
-                                }
-                            }
+                            Ok(event) => handle_event(&handler, event, &node_infos, &tsfn),
                             Err(err) => {
-                                log::error!("{err}");
-                                let napi_err = napi::Error::from_reason(format!("{err}"));
+                                error!("{err}");
+                                let napi_err = napi::Error::from_reason(err.to_string());
                                 tsfn.call(Ok(Err(napi_err)), ThreadsafeFunctionCallMode::Blocking);
                             }
                         }
@@ -310,8 +308,68 @@ impl MqttClient {
     }
 
     #[napi]
+    pub fn get_node_info(&self, mac_address: String) -> Option<NodeInfo> {
+        let mac = MacAddress::try_from(mac_address.as_str()).ok()?;
+        self.node_infos.lock().ok()?.get(&mac).cloned()
+    }
+
+    #[napi]
     pub fn stop(&mut self) {
         self.cancel_token.cancel();
+    }
+}
+
+fn event_mac_address(event: &EventRs) -> Option<MacAddress> {
+    match event {
+        EventRs::CellularLog(cell_log) => Some(cell_log.mac_address()),
+        EventRs::MeshtasticLog(msh_log, _) => Some(msh_log.host_info.mac_address),
+        EventRs::SiPunches(punches) | EventRs::SiPunchesMeshtastic(punches, _) => {
+            punches.first().map(|p| p.host_info.mac_address)
+        }
+        EventRs::NodeInfos(_) | EventRs::SiPunch(_) | EventRs::DeviceEvent { .. } => None,
+    }
+}
+
+fn process_event(
+    lookup_node: impl Fn(MacAddress) -> Option<yaroc_receiver::state::NodeInfo>,
+    event: EventRs,
+    node_infos: &Mutex<HashMap<MacAddress, NodeInfo>>,
+) -> Option<YarocEvent> {
+    let updated_mac = event_mac_address(&event);
+    let is_node_infos = matches!(event, EventRs::NodeInfos(_));
+    let js_event = MqttClient::convert_event(event);
+
+    if let Ok(mut guard) = node_infos.lock() {
+        if is_node_infos {
+            for (&mac, entry) in guard.iter_mut() {
+                if let Some(node) = lookup_node(mac) {
+                    *entry = to_js_node_info(node);
+                }
+            }
+        } else if let Some(mac) = updated_mac
+            && let Some(node) = lookup_node(mac)
+        {
+            guard.insert(mac, to_js_node_info(node));
+        }
+    }
+
+    js_event
+}
+
+fn handle_event(
+    handler: &MessageHandler,
+    event: EventRs,
+    node_infos: &Mutex<HashMap<MacAddress, NodeInfo>>,
+    tsfn: &ThreadsafeFunction<Result<serde_json::Value>, (), serde_json::Value>,
+) {
+    if let Some(js_event) = process_event(|mac| handler.node_info(mac), event, node_infos) {
+        match serde_json::to_value(&js_event) {
+            Ok(js_val) => {
+                // TODO: emit Vec<SiPunchLog> as multiple events
+                tsfn.call(Ok(Ok(js_val)), ThreadsafeFunctionCallMode::Blocking);
+            }
+            Err(err) => error!("Failed to serialize YarocEvent: {err}"),
+        }
     }
 }
 
@@ -601,5 +659,184 @@ mod tests {
         assert_eq!(payload.mac_address, "deadbeef");
         assert_eq!(payload.channel, "LongFast");
         assert_eq!(payload.gateway_id, "!11223344");
+    }
+
+    fn encode_mch_status(rsrp_dbm: i32, snr_cb: i32, cpu_temperature: f32) -> Vec<u8> {
+        use femtopb::{EnumValue, Message as _};
+        use yaroc_common::proto::{
+            CellNetworkType as ProtoCellNetworkType, MiniCallHome as MiniCallHomeProto, Status,
+            status::Msg,
+        };
+        let status = Status {
+            msg: Some(Msg::MiniCallHome(MiniCallHomeProto {
+                cpu_temperature,
+                millivolts: 4038,
+                network_type: EnumValue::Known(ProtoCellNetworkType::Lte),
+                rsrp_dbm,
+                signal_snr_cb: snr_cb,
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; status.encoded_len()];
+        status.encode(&mut buf.as_mut_slice()).unwrap();
+        buf
+    }
+
+    fn encode_disconnect_status(client_name: &str) -> Vec<u8> {
+        use femtopb::Message as _;
+        use yaroc_common::proto::{Disconnected, Status, status::Msg};
+        let status = Status {
+            msg: Some(Msg::Disconnected(Disconnected {
+                client_name,
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; status.encoded_len()];
+        status.encode(&mut buf.as_mut_slice()).unwrap();
+        buf
+    }
+
+    fn encode_punches(punch_bytes: &[u8]) -> Vec<u8> {
+        use femtopb::{Message as _, Repeated};
+        use yaroc_common::proto::Punches;
+        let punches_slice: &[&[u8]] = &[punch_bytes];
+        let punches = Punches {
+            punches: Repeated::from_slice(punches_slice),
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; punches.encoded_len()];
+        punches.encode(&mut buf.as_mut_slice()).unwrap();
+        buf
+    }
+
+    #[test]
+    fn test_process_event_updates_cache_incrementally_and_on_disconnect() {
+        use chrono::Local;
+        use yaroc_receiver::mqtt::Message as MqttMessage;
+        use yaroc_receiver::state::FleetState;
+
+        let mac = MacAddress::try_from("1234567890ab").unwrap();
+        let mut fleet = FleetState::new(
+            vec![("spe01".to_string(), mac)],
+            Duration::from_secs(60),
+            Duration::from_secs(600),
+        );
+        let client = MqttClient::new(vec![], vec![], None);
+        assert!(client.get_node_info("1234567890ab".to_string()).is_none());
+        assert!(client.get_node_info("invalid".to_string()).is_none());
+
+        // 1. MiniCallHome updates node info immediately
+        let mch_event = fleet
+            .process_mqtt_message(MqttMessage::CellularStatus(
+                mac,
+                Local::now(),
+                encode_mch_status(-85, 150, 47.2),
+            ))
+            .unwrap()
+            .unwrap();
+        let js_event = process_event(|m| fleet.node_info(m), mch_event, &client.node_infos);
+        assert!(matches!(js_event, Some(YarocEvent::CellularLog(_))));
+
+        let node = client.get_node_info("1234567890ab".to_string()).unwrap();
+        assert_eq!(node.name, "spe01");
+        assert_eq!(node.signal_strength, SignalStrength::Excellent);
+        assert_eq!(node.cpu_temperature, Some(47.2));
+        assert_eq!(node.battery_percentage, Some(88));
+        assert!(node.codes.is_empty());
+
+        // 2. SiPunches updates codes and last_punch immediately
+        let punch_time = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
+        let punch_raw = SiPunchRs::new_send_last_record(1715004, 31, punch_time, 2).raw;
+        let punch_event = fleet
+            .process_mqtt_message(MqttMessage::Punches(
+                mac,
+                Local::now(),
+                encode_punches(&punch_raw),
+            ))
+            .unwrap()
+            .unwrap();
+        let js_punch_event = process_event(|m| fleet.node_info(m), punch_event, &client.node_infos);
+        assert!(matches!(js_punch_event, Some(YarocEvent::SiPunches(_))));
+
+        let node = client.get_node_info("1234567890ab".to_string()).unwrap();
+        assert_eq!(node.codes, vec![31]);
+        assert!(node.last_punch.is_some());
+
+        // 3. Cellular Disconnected returns None JS event but immediately updates cache
+        let disc_event = fleet
+            .process_mqtt_message(MqttMessage::CellularStatus(
+                mac,
+                Local::now(),
+                encode_disconnect_status("spe01"),
+            ))
+            .unwrap()
+            .unwrap();
+        let js_disc_event = process_event(|m| fleet.node_info(m), disc_event, &client.node_infos);
+        assert!(js_disc_event.is_none());
+
+        let node = client.get_node_info("1234567890ab".to_string()).unwrap();
+        assert_eq!(node.signal_strength, SignalStrength::Disconnected);
+
+        // 4. NodeInfos snapshot refreshes cached entries (e.g. after timeout)
+        fleet
+            .process_mqtt_message(MqttMessage::CellularStatus(
+                mac,
+                Local::now(),
+                encode_mch_status(-85, 150, 50.5),
+            ))
+            .unwrap();
+        process_event(
+            |m| fleet.node_info(m),
+            EventRs::NodeInfos(fleet.node_infos()),
+            &client.node_infos,
+        );
+        let node = client.get_node_info("1234567890ab".to_string()).unwrap();
+        assert_eq!(node.signal_strength, SignalStrength::Excellent);
+        assert_eq!(node.cpu_temperature, Some(50.5));
+    }
+
+    #[test]
+    fn test_process_event_distinguishes_duplicate_node_names_by_mac() {
+        use chrono::Local;
+        use yaroc_receiver::mqtt::Message as MqttMessage;
+        use yaroc_receiver::state::FleetState;
+
+        let mac1 = MacAddress::try_from("111111111111").unwrap();
+        let mac2 = MacAddress::try_from("222222222222").unwrap();
+        let mut fleet = FleetState::new(vec![], Duration::from_secs(60), Duration::from_secs(600));
+        let client = MqttClient::new(vec![], vec![], None);
+
+        // Two unmapped MACs both resolve to "Unknown"
+        let event1 = fleet
+            .process_mqtt_message(MqttMessage::CellularStatus(
+                mac1,
+                Local::now(),
+                encode_mch_status(-85, 150, 41.0),
+            ))
+            .unwrap()
+            .unwrap();
+        process_event(|m| fleet.node_info(m), event1, &client.node_infos);
+
+        let event2 = fleet
+            .process_mqtt_message(MqttMessage::CellularStatus(
+                mac2,
+                Local::now(),
+                encode_mch_status(-125, -50, 52.0),
+            ))
+            .unwrap()
+            .unwrap();
+        process_event(|m| fleet.node_info(m), event2, &client.node_infos);
+
+        let node1 = client.get_node_info("111111111111".to_string()).unwrap();
+        assert_eq!(node1.name, "Unknown");
+        assert_eq!(node1.cpu_temperature, Some(41.0));
+        assert_eq!(node1.signal_strength, SignalStrength::Excellent);
+
+        let node2 = client.get_node_info("222222222222".to_string()).unwrap();
+        assert_eq!(node2.name, "Unknown");
+        assert_eq!(node2.cpu_temperature, Some(52.0));
+        assert_eq!(node2.signal_strength, SignalStrength::Weak);
     }
 }
