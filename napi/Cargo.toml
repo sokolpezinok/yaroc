@@ -21,3 +21,6 @@ yaroc-receiver = { workspace = true }
 
 [build-dependencies]
 napi-build = "2.3"
+
+[dev-dependencies]
+meshtastic = { workspace = true }

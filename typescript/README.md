@@ -117,7 +117,7 @@ The callback passed to `client.start()` receives a `YarocEvent` union:
 | `{ type: 'SiPunches' }` | `SiPunchLog[]` | Batch of SI punches with latency, RSSI, SNR, and host metadata. |
 | `{ type: 'SiPunch' }` | `SiPunch` | Individual punch event (card number, code, time, mode). |
 | `{ type: 'CellularLog' }` | `CellularLogPayload` | Cellular modem updates, signal metrics (RSRP, SNR), and battery status. |
-| `{ type: 'MeshtasticLog' }` | `MeshtasticLogPayload` | Meshtastic radio packets (gateway ID, channel, message text). |
+| `{ type: 'MeshtasticLog' }` | `MeshtasticLogPayload` | Meshtastic radio packets (sender MAC address, gateway ID, channel, message text). |
 | `{ type: 'NodeInfos' }` | `NodeInfo[]` | Periodic status report of nodes (`signalStrength` 0–4 bars, battery %, CPU temperature, punch codes). |
 
 ### Signal Strength (`SignalStrength`)

@@ -97,6 +97,7 @@ pub struct CellularLogPayload {
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct MeshtasticLogPayload {
+    pub mac_address: String,
     pub text: String,
     pub channel: String,
     pub gateway_id: String,
@@ -197,6 +198,7 @@ impl MqttClient {
             EventRs::SiPunch(si_punch) => Some(YarocEvent::SiPunch(to_js_punch(&si_punch))),
             EventRs::MeshtasticLog(msh_log, service_envelope) => {
                 Some(YarocEvent::MeshtasticLog(MeshtasticLogPayload {
+                    mac_address: msh_log.host_info.mac_address.to_string(),
                     text: format!("{msh_log}"),
                     channel: service_envelope.channel_id,
                     gateway_id: service_envelope.gateway_id,
@@ -564,5 +566,40 @@ mod tests {
         assert!(!payload.contains_key("rssiDbm"));
         assert!(!payload.contains_key("snr"));
         assert!(!payload.contains_key("hopCount"));
+    }
+
+    #[test]
+    fn test_convert_event_meshtastic_log() {
+        use meshtastic::protobufs::ServiceEnvelope;
+        use yaroc_receiver::meshtastic::{MeshtasticLog, MshMetrics};
+
+        let ts = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
+        let msh_log = MeshtasticLog {
+            metrics: MshMetrics::Battery {
+                voltage: 4.05,
+                percent: 87,
+            },
+            host_info: HostInfoRs {
+                name: "msh01".to_string(),
+                mac_address: MacAddress::Meshtastic(0xdead_beef),
+            },
+            rssi_snr: None,
+            timestamp: ts,
+            latency: chrono::Duration::zero(),
+        };
+        let envelope = ServiceEnvelope {
+            channel_id: "LongFast".to_string(),
+            gateway_id: "!11223344".to_string(),
+            packet: None,
+        };
+
+        let js_event =
+            MqttClient::convert_event(EventRs::MeshtasticLog(msh_log, Box::new(envelope))).unwrap();
+        let YarocEvent::MeshtasticLog(payload) = js_event else {
+            panic!("Expected MeshtasticLog event");
+        };
+        assert_eq!(payload.mac_address, "deadbeef");
+        assert_eq!(payload.channel, "LongFast");
+        assert_eq!(payload.gateway_id, "!11223344");
     }
 }
