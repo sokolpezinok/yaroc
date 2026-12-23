@@ -591,6 +591,14 @@ impl FleetState {
         Ok(punches)
     }
 
+    /// Returns the `NodeInfo` summary for a single node by MAC address, if tracked.
+    pub fn node_info(&self, mac_address: MacAddress) -> Option<NodeInfo> {
+        self.meshtastic_statuses
+            .get(&mac_address)
+            .map(MeshtasticNodeStatus::serialize)
+            .or_else(|| self.cellular_statuses.get(&mac_address).map(CellularNodeStatus::serialize))
+    }
+
     /// Generates and sorts the `NodeInfo` summaries for all registered nodes.
     pub fn node_infos(&self) -> Vec<NodeInfo> {
         let mut res: Vec<_> = self
@@ -764,6 +772,11 @@ mod test_punch {
         );
         assert_eq!(node_infos[0].cpu_temperature, Some(47.0));
         std::assert_matches!(node_infos[0].signal_info, SignalInfo::Cell(_));
+
+        let single = state.node_info(MacAddress::default()).unwrap();
+        assert_eq!(single.name, "spe01");
+        assert_eq!(single.cpu_temperature, Some(47.0));
+        assert!(state.node_info(MacAddress::Meshtastic(0x1234)).is_none());
     }
 
     #[tokio::test(start_paused = true)]
