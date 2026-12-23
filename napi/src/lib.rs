@@ -11,10 +11,12 @@ use yaroc_receiver::logs::CellularLogMessage;
 
 use chrono::FixedOffset;
 use yaroc_common::punch::SiPunch as SiPunchRs;
-use yaroc_common::status::SignalStrength as SignalStrengthRs;
+use yaroc_common::status::{
+    CellNetworkType as CellNetworkTypeRs, SignalStrength as SignalStrengthRs,
+};
 use yaroc_receiver::message_handler::{MessageHandler, MessageHandlerBuilder};
 use yaroc_receiver::mqtt::MqttConfig as MqttConfigRs;
-use yaroc_receiver::state::Event as EventRs;
+use yaroc_receiver::state::{Event as EventRs, SignalInfo};
 use yaroc_receiver::system_info::MacAddress;
 
 #[napi]
@@ -45,6 +47,42 @@ impl Serialize for SignalStrength {
         S: serde::Serializer,
     {
         serializer.serialize_u8(*self as u8)
+    }
+}
+
+#[napi(string_enum)]
+#[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
+pub enum NetworkType {
+    NbIotEcl0,
+    NbIotEcl1,
+    NbIotEcl2,
+    LteM,
+    Umts,
+    Lte,
+    Nr5g,
+    LoRa,
+}
+
+impl NetworkType {
+    fn from_cell(value: CellNetworkTypeRs) -> Option<Self> {
+        match value {
+            CellNetworkTypeRs::Unknown => None,
+            CellNetworkTypeRs::NbIotEcl0 => Some(Self::NbIotEcl0),
+            CellNetworkTypeRs::NbIotEcl1 => Some(Self::NbIotEcl1),
+            CellNetworkTypeRs::NbIotEcl2 => Some(Self::NbIotEcl2),
+            CellNetworkTypeRs::LteM => Some(Self::LteM),
+            CellNetworkTypeRs::Umts => Some(Self::Umts),
+            CellNetworkTypeRs::Lte => Some(Self::Lte),
+            CellNetworkTypeRs::Nr5g => Some(Self::Nr5g),
+        }
+    }
+
+    fn from_signal_info(signal_info: &SignalInfo) -> Option<Self> {
+        match signal_info {
+            SignalInfo::Cell(cell) => Self::from_cell(cell.network_type),
+            SignalInfo::Meshtastic(_) => Some(Self::LoRa),
+            SignalInfo::MeshtasticOverWire | SignalInfo::Unknown => None,
+        }
     }
 }
 
@@ -90,6 +128,8 @@ pub struct CellularLogPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signal_strength: Option<SignalStrength>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_type: Option<NetworkType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rsrp_dbm: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snr: Option<f64>,
@@ -114,6 +154,8 @@ pub struct MeshtasticLogPayload {
 pub struct NodeInfo {
     pub name: String,
     pub signal_strength: SignalStrength,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_type: Option<NetworkType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub battery_percentage: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -188,6 +230,10 @@ impl MqttClient {
                     return None;
                 };
                 let signal_strength = cell_log.signal_strength().map(Into::into);
+                let network_type = mch
+                    .mini_call_home
+                    .signal_info
+                    .and_then(|s| NetworkType::from_cell(s.network_type));
                 let rsrp = mch.mini_call_home.signal_info.as_ref().map(|s| i32::from(s.rsrp_dbm));
                 let snr =
                     mch.mini_call_home.signal_info.as_ref().map(|s| f64::from(s.snr_cb) / 10.0);
@@ -196,6 +242,7 @@ impl MqttClient {
                     mac_address: cell_log.mac_address().to_string(),
                     text: format!("{cell_log}"),
                     signal_strength,
+                    network_type,
                     rsrp_dbm: rsrp,
                     snr,
                     battery_percentage: battery,
@@ -407,6 +454,7 @@ fn to_js_punch_log(log: yaroc_receiver::logs::SiPunchLog) -> SiPunchLog {
 }
 
 fn to_js_node_info(node: yaroc_receiver::state::NodeInfo) -> NodeInfo {
+    let network_type = NetworkType::from_signal_info(&node.signal_info);
     let cpu_temperature = node
         .cpu_temperature
         .filter(|t| t.is_finite())
@@ -414,6 +462,7 @@ fn to_js_node_info(node: yaroc_receiver::state::NodeInfo) -> NodeInfo {
     NodeInfo {
         name: node.name,
         signal_strength: node.signal_info.signal_strength().into(),
+        network_type,
         battery_percentage: node.battery_percentage.map(u32::from),
         cpu_temperature,
         codes: node.codes,
@@ -464,9 +513,9 @@ fn parse_timezone(tz: &str) -> std::result::Result<FixedOffset, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use yaroc_common::status::{CellNetworkType, CellSignalInfo, MiniCallHome};
+    use yaroc_common::status::{CellSignalInfo, MiniCallHome};
     use yaroc_receiver::logs::{MiniCallHomeLog, SiPunchLog as SiPunchLogRs};
-    use yaroc_receiver::state::{NodeInfo as NodeInfoRs, SignalInfo};
+    use yaroc_receiver::state::NodeInfo as NodeInfoRs;
     use yaroc_receiver::system_info::HostInfo as HostInfoRs;
 
     #[test]
@@ -510,7 +559,7 @@ mod tests {
         // Case 1: MCH CellularLog
         let mch = MiniCallHome {
             signal_info: Some(CellSignalInfo {
-                network_type: CellNetworkType::Lte,
+                network_type: CellNetworkTypeRs::Lte,
                 rsrp_dbm: -85,
                 snr_cb: 120, // 12.0 dB
                 cellid: None,
@@ -531,6 +580,7 @@ mod tests {
         if let YarocEvent::CellularLog(payload) = js_event {
             assert_eq!(payload.mac_address, "1234567890ab");
             assert_eq!(payload.signal_strength, Some(SignalStrength::Good));
+            assert_eq!(payload.network_type, Some(NetworkType::Lte));
             assert_eq!(payload.rsrp_dbm, Some(-85));
             assert_eq!(payload.snr, Some(12.0));
             assert_eq!(payload.battery_percentage, Some(88));
@@ -550,12 +600,14 @@ mod tests {
 
     #[test]
     fn test_convert_event_node_infos() {
+        use yaroc_receiver::meshtastic::RssiSnr;
+
         let ts = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
         let js_event = MqttClient::convert_event(EventRs::NodeInfos(vec![
             NodeInfoRs {
                 name: "cell01".to_string(),
                 signal_info: SignalInfo::Cell(CellSignalInfo {
-                    network_type: CellNetworkType::Lte,
+                    network_type: CellNetworkTypeRs::Lte,
                     rsrp_dbm: -85,
                     snr_cb: 150,
                     cellid: None,
@@ -563,6 +615,15 @@ mod tests {
                 battery_percentage: Some(88),
                 cpu_temperature: Some(47.2),
                 codes: vec![31],
+                last_update: Some(ts),
+                last_punch: None,
+            },
+            NodeInfoRs {
+                name: "msh01".to_string(),
+                signal_info: SignalInfo::Meshtastic(RssiSnr::new(-110, -2.5, 1).unwrap()),
+                battery_percentage: Some(75),
+                cpu_temperature: None,
+                codes: vec![],
                 last_update: Some(ts),
                 last_punch: None,
             },
@@ -580,14 +641,43 @@ mod tests {
 
         let json = serde_json::to_value(&js_event).unwrap();
         assert_eq!(json["payload"][0]["signalStrength"], serde_json::json!(4));
+        assert_eq!(json["payload"][0]["networkType"], serde_json::json!("Lte"));
         assert_eq!(
             json["payload"][0]["cpuTemperature"],
             serde_json::json!(47.2)
         );
-        assert_eq!(json["payload"][1]["signalStrength"], serde_json::json!(0));
-        let disc_obj = json["payload"][1].as_object().unwrap();
+        assert_eq!(json["payload"][1]["signalStrength"], serde_json::json!(3));
+        assert_eq!(json["payload"][1]["networkType"], serde_json::json!("LoRa"));
+        assert_eq!(json["payload"][2]["signalStrength"], serde_json::json!(0));
+        let disc_obj = json["payload"][2].as_object().unwrap();
+        assert!(!disc_obj.contains_key("networkType"));
         assert!(!disc_obj.contains_key("cpuTemperature"));
         assert!(!disc_obj.contains_key("batteryPercentage"));
+
+        assert_eq!(NetworkType::from_cell(CellNetworkTypeRs::Unknown), None);
+        assert_eq!(
+            NetworkType::from_signal_info(&SignalInfo::MeshtasticOverWire),
+            None
+        );
+        for (rs_type, expected_str) in [
+            (CellNetworkTypeRs::NbIotEcl0, "NbIotEcl0"),
+            (CellNetworkTypeRs::NbIotEcl1, "NbIotEcl1"),
+            (CellNetworkTypeRs::NbIotEcl2, "NbIotEcl2"),
+            (CellNetworkTypeRs::LteM, "LteM"),
+            (CellNetworkTypeRs::Umts, "Umts"),
+            (CellNetworkTypeRs::Lte, "Lte"),
+            (CellNetworkTypeRs::Nr5g, "Nr5g"),
+        ] {
+            let net = NetworkType::from_cell(rs_type).unwrap();
+            assert_eq!(
+                serde_json::to_value(net).unwrap(),
+                serde_json::json!(expected_str)
+            );
+        }
+        assert_eq!(
+            serde_json::to_value(NetworkType::LoRa).unwrap(),
+            serde_json::json!("LoRa")
+        );
     }
 
     #[test]
@@ -608,6 +698,7 @@ mod tests {
         let json = serde_json::to_value(&js_event).unwrap();
         let payload = json["payload"].as_object().unwrap();
         assert!(!payload.contains_key("signalStrength"));
+        assert!(!payload.contains_key("networkType"));
         assert!(!payload.contains_key("rsrpDbm"));
         assert!(!payload.contains_key("snr"));
         assert!(!payload.contains_key("batteryPercentage"));
@@ -766,6 +857,7 @@ mod tests {
         let node = client.get_node_info("1234567890ab".to_string()).unwrap();
         assert_eq!(node.name, "spe01");
         assert_eq!(node.signal_strength, SignalStrength::Excellent);
+        assert_eq!(node.network_type, Some(NetworkType::Lte));
         assert_eq!(node.cpu_temperature, Some(47.2));
         assert_eq!(node.battery_percentage, Some(88));
         assert!(node.codes.is_empty());
@@ -802,6 +894,7 @@ mod tests {
 
         let node = client.get_node_info("1234567890ab".to_string()).unwrap();
         assert_eq!(node.signal_strength, SignalStrength::Disconnected);
+        assert_eq!(node.network_type, None);
 
         // 4. NodeInfos snapshot refreshes cached entries (e.g. after timeout)
         fleet

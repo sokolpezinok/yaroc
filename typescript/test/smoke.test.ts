@@ -4,6 +4,7 @@ import {
   CellularLogPayload,
   MeshtasticLogPayload,
   MqttClient,
+  NetworkType,
   NodeInfo,
   SignalStrength,
   YarocEvent,
@@ -52,9 +53,11 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
   assert.equal(SignalStrength.Good, 3);
   assert.equal(SignalStrength.Excellent, 4);
 
+  const networkType: NetworkType = 'LoRa';
   const nodeInfo: NodeInfo = {
     name: 'Control 31',
     signalStrength: SignalStrength.Good,
+    networkType,
     batteryPercentage: 84,
     cpuTemperature: 42.5,
     codes: [31],
@@ -63,6 +66,7 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
   const event: YarocEvent = { type: 'NodeInfos', payload: [nodeInfo] };
   if ('type' in event && event.type === 'NodeInfos') {
     assert.equal(event.payload[0].signalStrength, 3);
+    assert.equal(event.payload[0].networkType, 'LoRa');
     assert.equal(event.payload[0].cpuTemperature, 42.5);
   } else {
     assert.fail('Expected NodeInfos YarocEvent');
@@ -72,6 +76,7 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
     macAddress: '1234567890ab',
     text: 'Control 31 12:00:00',
     signalStrength: SignalStrength.Good,
+    networkType: 'Nr5g',
   };
   const mshLog: MeshtasticLogPayload = {
     macAddress: 'deadbeef',
@@ -81,5 +86,6 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
     gatewayId: '!11223344',
   };
   assert.equal(cellLog.signalStrength, 3);
+  assert.equal(cellLog.networkType, 'Nr5g');
   assert.equal(mshLog.signalStrength, 4);
 });

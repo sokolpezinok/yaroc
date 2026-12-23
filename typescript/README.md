@@ -116,9 +116,9 @@ The callback passed to `client.start()` receives a `YarocEvent` union:
 | `{ status: 'initialized' }` | — | Emitted when background worker threads and MQTT connections are ready. |
 | `{ type: 'SiPunches' }` | `SiPunchLog[]` | Batch of SI punches with latency, RSSI, SNR, and host metadata. |
 | `{ type: 'SiPunch' }` | `SiPunch` | Individual punch event (card number, code, time, mode). |
-| `{ type: 'CellularLog' }` | `CellularLogPayload` | Cellular modem updates, signal strength (`1`–`4` bars), signal metrics (RSRP, SNR), and battery status. |
+| `{ type: 'CellularLog' }` | `CellularLogPayload` | Cellular modem updates, signal strength (`1`–`4` bars), `networkType`, signal metrics (RSRP, SNR), and battery status. |
 | `{ type: 'MeshtasticLog' }` | `MeshtasticLogPayload` | Meshtastic radio packets (sender MAC address, signal strength `1`–`4` bars, gateway ID, channel, message text). |
-| `{ type: 'NodeInfos' }` | `NodeInfo[]` | Periodic status report of nodes (`signalStrength` 0–4 bars, battery %, CPU temperature, punch codes). |
+| `{ type: 'NodeInfos' }` | `NodeInfo[]` | Periodic status report of nodes (`signalStrength` 0–4 bars, `networkType`, battery %, CPU temperature, punch codes). |
 
 You can also look up a single node's latest state synchronously at any time via `client.getNodeInfo(macAddress)` (e.g. `client.getNodeInfo(event.payload.macAddress)` or `client.getNodeInfo(punchLog.hostInfo.macAddress)`) without waiting for the next `NodeInfos` event. It returns `null` until at least one message from that node has been received (even if configured in `dns`).
 
@@ -131,6 +131,11 @@ You can also look up a single node's latest state synchronously at any time via 
 - `SignalStrength.Fair` (`2`)
 - `SignalStrength.Good` (`3`)
 - `SignalStrength.Excellent` (`4`)
+
+### Network Type (`NetworkType`)
+
+`networkType` on `NodeInfo` and `CellularLogPayload` (when known; omitted when disconnected, unrecognized, or wired) is one of:
+`'NbIotEcl0' | 'NbIotEcl1' | 'NbIotEcl2' | 'LteM' | 'Umts' | 'Lte' | 'Nr5g' | 'LoRa'`.
 
 ## Running the Example
 
