@@ -82,11 +82,13 @@ pub struct SiPunchLog {
 }
 
 #[napi(object)]
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CellularLogPayload {
     pub mac_address: String,
     pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signal_strength: Option<SignalStrength>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rsrp_dbm: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -96,11 +98,12 @@ pub struct CellularLogPayload {
 }
 
 #[napi(object)]
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct MeshtasticLogPayload {
     pub mac_address: String,
     pub text: String,
+    pub signal_strength: SignalStrength,
     pub channel: String,
     pub gateway_id: String,
 }
@@ -184,6 +187,7 @@ impl MqttClient {
                 let CellularLogMessage::MCH(ref mch) = cell_log else {
                     return None;
                 };
+                let signal_strength = cell_log.signal_strength().map(Into::into);
                 let rsrp = mch.mini_call_home.signal_info.as_ref().map(|s| i32::from(s.rsrp_dbm));
                 let snr =
                     mch.mini_call_home.signal_info.as_ref().map(|s| f64::from(s.snr_cb) / 10.0);
@@ -191,6 +195,7 @@ impl MqttClient {
                 Some(YarocEvent::CellularLog(CellularLogPayload {
                     mac_address: cell_log.mac_address().to_string(),
                     text: format!("{cell_log}"),
+                    signal_strength,
                     rsrp_dbm: rsrp,
                     snr,
                     battery_percentage: battery,
@@ -204,6 +209,7 @@ impl MqttClient {
                 Some(YarocEvent::MeshtasticLog(MeshtasticLogPayload {
                     mac_address: msh_log.host_info.mac_address.to_string(),
                     text: format!("{msh_log}"),
+                    signal_strength: msh_log.signal_strength().into(),
                     channel: service_envelope.channel_id,
                     gateway_id: service_envelope.gateway_id,
                 }))
@@ -524,6 +530,7 @@ mod tests {
 
         if let YarocEvent::CellularLog(payload) = js_event {
             assert_eq!(payload.mac_address, "1234567890ab");
+            assert_eq!(payload.signal_strength, Some(SignalStrength::Good));
             assert_eq!(payload.rsrp_dbm, Some(-85));
             assert_eq!(payload.snr, Some(12.0));
             assert_eq!(payload.battery_percentage, Some(88));
@@ -600,6 +607,7 @@ mod tests {
 
         let json = serde_json::to_value(&js_event).unwrap();
         let payload = json["payload"].as_object().unwrap();
+        assert!(!payload.contains_key("signalStrength"));
         assert!(!payload.contains_key("rsrpDbm"));
         assert!(!payload.contains_key("snr"));
         assert!(!payload.contains_key("batteryPercentage"));
@@ -629,7 +637,7 @@ mod tests {
     #[test]
     fn test_convert_event_meshtastic_log() {
         use meshtastic::protobufs::ServiceEnvelope;
-        use yaroc_receiver::meshtastic::{MeshtasticLog, MshMetrics};
+        use yaroc_receiver::meshtastic::{MeshtasticLog, MshMetrics, RssiSnr};
 
         let ts = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
         let msh_log = MeshtasticLog {
@@ -651,14 +659,30 @@ mod tests {
             packet: None,
         };
 
-        let js_event =
-            MqttClient::convert_event(EventRs::MeshtasticLog(msh_log, Box::new(envelope))).unwrap();
+        let js_event = MqttClient::convert_event(EventRs::MeshtasticLog(
+            msh_log.clone(),
+            Box::new(envelope.clone()),
+        ))
+        .unwrap();
         let YarocEvent::MeshtasticLog(payload) = js_event else {
             panic!("Expected MeshtasticLog event");
         };
         assert_eq!(payload.mac_address, "deadbeef");
+        assert_eq!(payload.signal_strength, SignalStrength::Excellent);
         assert_eq!(payload.channel, "LongFast");
         assert_eq!(payload.gateway_id, "!11223344");
+
+        let lora_log = MeshtasticLog {
+            rssi_snr: Some(RssiSnr::new(-110, -2.5, 1).unwrap()),
+            ..msh_log
+        };
+        let lora_event =
+            MqttClient::convert_event(EventRs::MeshtasticLog(lora_log, Box::new(envelope)))
+                .unwrap();
+        let YarocEvent::MeshtasticLog(lora_payload) = lora_event else {
+            panic!("Expected MeshtasticLog event");
+        };
+        assert_eq!(lora_payload.signal_strength, SignalStrength::Good);
     }
 
     fn encode_mch_status(rsrp_dbm: i32, snr_cb: i32, cpu_temperature: f32) -> Vec<u8> {

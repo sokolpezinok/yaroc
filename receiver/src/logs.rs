@@ -9,7 +9,7 @@ use yaroc_common::error::Error;
 use yaroc_common::proto::status::Msg;
 use yaroc_common::proto::{DeviceEvent, Disconnected, EventType, Status};
 use yaroc_common::punch::SiPunch;
-use yaroc_common::status::{CellNetworkType, MiniCallHome, voltage_to_percent};
+use yaroc_common::status::{CellNetworkType, MiniCallHome, SignalStrength, voltage_to_percent};
 
 #[derive(Debug)]
 pub struct SiPunchLog {
@@ -159,6 +159,16 @@ impl CellularLogMessage {
             CellularLogMessage::Disconnected { host_info, .. }
             | CellularLogMessage::DeviceEvent { host_info, .. } => host_info.mac_address,
             CellularLogMessage::MCH(mini_call_home_log) => mini_call_home_log.host_info.mac_address,
+        }
+    }
+
+    pub fn signal_strength(&self) -> Option<SignalStrength> {
+        match self {
+            CellularLogMessage::MCH(mch) => {
+                mch.mini_call_home.signal_info.map(|s| s.signal_strength())
+            }
+            CellularLogMessage::Disconnected { .. } => Some(SignalStrength::Disconnected),
+            CellularLogMessage::DeviceEvent { .. } => None,
         }
     }
 }
@@ -444,5 +454,51 @@ mod test_logs {
         let cell_log_msg = CellularLogMessage::from_proto(status, host_info, now)
             .expect("MiniCallHome proto should be valid even without time");
         assert!(format!("{cell_log_msg}").starts_with("spe01 unknown time:"));
+    }
+
+    #[test]
+    fn test_cellular_log_signal_strength() {
+        let host_info = HostInfo::new("spe01", MacAddress::default());
+
+        let mch_with_signal = CellularLogMessage::MCH(MiniCallHomeLog {
+            mini_call_home: yaroc_common::status::MiniCallHome {
+                signal_info: Some(CellSignalInfo {
+                    network_type: CellNetworkType::Lte,
+                    rsrp_dbm: -85,
+                    snr_cb: 150,
+                    cellid: None,
+                }),
+                ..Default::default()
+            },
+            host_info: host_info.clone(),
+            latency: Duration::zero(),
+        });
+        assert_eq!(
+            mch_with_signal.signal_strength(),
+            Some(SignalStrength::Excellent)
+        );
+
+        let mch_without_signal = CellularLogMessage::MCH(MiniCallHomeLog {
+            mini_call_home: yaroc_common::status::MiniCallHome::default(),
+            host_info: host_info.clone(),
+            latency: Duration::zero(),
+        });
+        assert_eq!(mch_without_signal.signal_strength(), None);
+
+        let disconnected = CellularLogMessage::Disconnected {
+            host_info: host_info.clone(),
+            client: "SIM7020".to_string(),
+        };
+        assert_eq!(
+            disconnected.signal_strength(),
+            Some(SignalStrength::Disconnected)
+        );
+
+        let dev_event = CellularLogMessage::DeviceEvent {
+            host_info,
+            device_port: "/dev/ttyUSB0".to_string(),
+            added: true,
+        };
+        assert_eq!(dev_event.signal_strength(), None);
     }
 }

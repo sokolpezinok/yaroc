@@ -116,15 +116,15 @@ The callback passed to `client.start()` receives a `YarocEvent` union:
 | `{ status: 'initialized' }` | — | Emitted when background worker threads and MQTT connections are ready. |
 | `{ type: 'SiPunches' }` | `SiPunchLog[]` | Batch of SI punches with latency, RSSI, SNR, and host metadata. |
 | `{ type: 'SiPunch' }` | `SiPunch` | Individual punch event (card number, code, time, mode). |
-| `{ type: 'CellularLog' }` | `CellularLogPayload` | Cellular modem updates, signal metrics (RSRP, SNR), and battery status. |
-| `{ type: 'MeshtasticLog' }` | `MeshtasticLogPayload` | Meshtastic radio packets (sender MAC address, gateway ID, channel, message text). |
+| `{ type: 'CellularLog' }` | `CellularLogPayload` | Cellular modem updates, signal strength (`1`–`4` bars), signal metrics (RSRP, SNR), and battery status. |
+| `{ type: 'MeshtasticLog' }` | `MeshtasticLogPayload` | Meshtastic radio packets (sender MAC address, signal strength `1`–`4` bars, gateway ID, channel, message text). |
 | `{ type: 'NodeInfos' }` | `NodeInfo[]` | Periodic status report of nodes (`signalStrength` 0–4 bars, battery %, CPU temperature, punch codes). |
 
 You can also look up a single node's latest state synchronously at any time via `client.getNodeInfo(macAddress)` (e.g. `client.getNodeInfo(event.payload.macAddress)` or `client.getNodeInfo(punchLog.hostInfo.macAddress)`) without waiting for the next `NodeInfos` event. It returns `null` until at least one message from that node has been received (even if configured in `dns`).
 
 ### Signal Strength (`SignalStrength`)
 
-`NodeInfo.signalStrength` is a numeric `SignalStrength` enum (`0`–`4`, matching the number of lit signal bars):
+`signalStrength` on `NodeInfo`, `CellularLogPayload`, and `MeshtasticLogPayload` is a numeric `SignalStrength` enum (`0`–`4`, matching the number of lit signal bars):
 
 - `SignalStrength.Disconnected` (`0`)
 - `SignalStrength.Weak` (`1`)

@@ -1,6 +1,13 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MqttClient, NodeInfo, SignalStrength, YarocEvent } from '../index';
+import {
+  CellularLogPayload,
+  MeshtasticLogPayload,
+  MqttClient,
+  NodeInfo,
+  SignalStrength,
+  YarocEvent,
+} from '../index';
 
 test('MqttClient initializes and stops cleanly with valid timezone', async () => {
   const client = new MqttClient([], [], '+02:00');
@@ -60,4 +67,19 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
   } else {
     assert.fail('Expected NodeInfos YarocEvent');
   }
+
+  const cellLog: CellularLogPayload = {
+    macAddress: '1234567890ab',
+    text: 'Control 31 12:00:00',
+    signalStrength: SignalStrength.Good,
+  };
+  const mshLog: MeshtasticLogPayload = {
+    macAddress: 'deadbeef',
+    text: 'msh01 12:00:00',
+    signalStrength: SignalStrength.Excellent,
+    channel: 'LongFast',
+    gatewayId: '!11223344',
+  };
+  assert.equal(cellLog.signalStrength, 3);
+  assert.equal(mshLog.signalStrength, 4);
 });

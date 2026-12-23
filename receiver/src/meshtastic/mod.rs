@@ -123,6 +123,13 @@ pub struct MeshtasticLog {
 }
 
 impl MeshtasticLog {
+    /// Returns the signal strength of the Meshtastic packet (`Excellent` when received over wire).
+    pub fn signal_strength(&self) -> SignalStrength {
+        self.rssi_snr
+            .as_ref()
+            .map_or(SignalStrength::Excellent, RssiSnr::signal_strength)
+    }
+
     /// Parse MeshtasticLog from a serialized ServiceEnvelope proto.
     ///
     /// # Arguments
@@ -687,6 +694,25 @@ mod test_meshtastic {
 
         rssi_snr = RssiSnr::new(-130, -20.0, 0).unwrap();
         assert_eq!(rssi_snr.signal_strength(), SignalStrength::Weak);
+
+        let ts = DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
+        let lora_log = MeshtasticLog {
+            metrics: MshMetrics::Battery {
+                voltage: 4.0,
+                percent: 80,
+            },
+            host_info: HostInfo::default(),
+            rssi_snr: Some(RssiSnr::new(-110, -2.5, 1).unwrap()),
+            timestamp: ts,
+            latency: Duration::zero(),
+        };
+        assert_eq!(lora_log.signal_strength(), SignalStrength::Good);
+
+        let wired_log = MeshtasticLog {
+            rssi_snr: None,
+            ..lora_log
+        };
+        assert_eq!(wired_log.signal_strength(), SignalStrength::Excellent);
     }
 
     #[test]
