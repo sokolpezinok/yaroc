@@ -1,4 +1,10 @@
-import { MqttClient, DnsEntry, MqttConfig } from '../index';
+import { DnsEntry, MqttClient, MqttConfig, SignalStrength } from '../index';
+
+const SIGNAL_STICKS = ['▁▁▁▁', '▂▁▁▁', '▂▄▁▁', '▂▄▆▁', '▂▄▆█'] as const;
+
+function formatSignal(strength: SignalStrength): string {
+  return SIGNAL_STICKS[strength];
+}
 
 function parseArgs() {
   const args = process.argv.slice(2);
@@ -80,7 +86,13 @@ async function main() {
         console.log(`[MeshtasticLog] (Channel: ${event.payload.channel}, Gateway: ${event.payload.gatewayId}) ${event.payload.text}`);
         break;
       case 'NodeInfos':
-        console.log('[NodeInfos]', event.payload);
+        console.log(
+          '[NodeInfos]',
+          event.payload.map((node) => ({
+            ...node,
+            signalSticks: formatSignal(node.signalStrength),
+          })),
+        );
         break;
     }
   });

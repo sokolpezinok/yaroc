@@ -40,7 +40,7 @@ The native binaries are defined in `optionalDependencies` and downloaded automat
 Here is a quick example of how to initialize and use the client in TypeScript:
 
 ```typescript
-import { MqttClient, MqttConfig, DnsEntry } from '@lukasp47/yaroc';
+import { MqttClient, MqttConfig, DnsEntry, SignalStrength } from '@lukasp47/yaroc';
 
 async function main() {
   // Define friendly names for MAC addresses
@@ -88,7 +88,11 @@ async function main() {
         console.log(`[Cellular] ${event.payload.text}`);
         break;
       case 'NodeInfos':
-        console.log(`[NodeInfos] Received status for ${event.payload.length} node(s)`);
+        for (const node of event.payload) {
+          const temp = node.cpuTemperature !== undefined ? ` ${node.cpuTemperature}°C` : '';
+          const status = node.signalStrength === SignalStrength.Disconnected ? 'disconnected' : `${node.signalStrength}/4`;
+          console.log(`[Node] ${node.name}: signal=${status}${temp}`);
+        }
         break;
     }
   });
@@ -114,7 +118,17 @@ The callback passed to `client.start()` receives a `YarocEvent` union:
 | `{ type: 'SiPunch' }` | `SiPunch` | Individual punch event (card number, code, time, mode). |
 | `{ type: 'CellularLog' }` | `CellularLogPayload` | Cellular modem updates, signal metrics (RSRP, SNR), and battery status. |
 | `{ type: 'MeshtasticLog' }` | `MeshtasticLogPayload` | Meshtastic radio packets (gateway ID, channel, message text). |
-| `{ type: 'NodeInfos' }` | `NodeInfo[]` | Periodic status report of nodes (battery %, signal strength, punch codes). |
+| `{ type: 'NodeInfos' }` | `NodeInfo[]` | Periodic status report of nodes (`signalStrength` 0–4 bars, battery %, CPU temperature, punch codes). |
+
+### Signal Strength (`SignalStrength`)
+
+`NodeInfo.signalStrength` is a numeric `SignalStrength` enum (`0`–`4`, matching the number of lit signal bars):
+
+- `SignalStrength.Disconnected` (`0`)
+- `SignalStrength.Weak` (`1`)
+- `SignalStrength.Fair` (`2`)
+- `SignalStrength.Good` (`3`)
+- `SignalStrength.Excellent` (`4`)
 
 ## Running the Example
 

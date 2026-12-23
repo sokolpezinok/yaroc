@@ -9,11 +9,42 @@ use yaroc_receiver::logs::CellularLogMessage;
 
 use chrono::FixedOffset;
 use yaroc_common::punch::SiPunch as SiPunchRs;
-use yaroc_common::status::SignalStrength;
+use yaroc_common::status::SignalStrength as SignalStrengthRs;
 use yaroc_receiver::message_handler::MessageHandlerBuilder;
 use yaroc_receiver::mqtt::MqttConfig as MqttConfigRs;
 use yaroc_receiver::state::Event as EventRs;
 use yaroc_receiver::system_info::MacAddress;
+
+#[napi]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignalStrength {
+    Disconnected = 0,
+    Weak = 1,
+    Fair = 2,
+    Good = 3,
+    Excellent = 4,
+}
+
+impl From<SignalStrengthRs> for SignalStrength {
+    fn from(value: SignalStrengthRs) -> Self {
+        match value {
+            SignalStrengthRs::Disconnected => Self::Disconnected,
+            SignalStrengthRs::Weak => Self::Weak,
+            SignalStrengthRs::Fair => Self::Fair,
+            SignalStrengthRs::Good => Self::Good,
+            SignalStrengthRs::Excellent => Self::Excellent,
+        }
+    }
+}
+
+impl Serialize for SignalStrength {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_u8(*self as u8)
+    }
+}
 
 #[napi(object)]
 #[derive(Serialize, Deserialize, Clone)]
@@ -66,14 +97,19 @@ pub struct MeshtasticLogPayload {
 }
 
 #[napi(object)]
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeInfo {
     pub name: String,
-    pub signal_strength: String,
+    pub signal_strength: SignalStrength,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub battery_percentage: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_temperature: Option<f64>,
     pub codes: Vec<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_update: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_punch: Option<String>,
 }
 
@@ -299,17 +335,15 @@ fn to_js_punch_log(log: yaroc_receiver::logs::SiPunchLog) -> SiPunchLog {
 }
 
 fn to_js_node_info(node: yaroc_receiver::state::NodeInfo) -> NodeInfo {
-    let signal_strength = match node.signal_info.signal_strength() {
-        SignalStrength::Disconnected => "____",
-        SignalStrength::Weak => "▂___",
-        SignalStrength::Fair => "▂▄__",
-        SignalStrength::Good => "▂▄▆_",
-        SignalStrength::Excellent => "▂▄▆█",
-    };
+    let cpu_temperature = node
+        .cpu_temperature
+        .filter(|t| t.is_finite())
+        .map(|t| (f64::from(t) * 10.0).round() / 10.0 + 0.0);
     NodeInfo {
         name: node.name,
-        signal_strength: signal_strength.to_string(),
+        signal_strength: node.signal_info.signal_strength().into(),
         battery_percentage: node.battery_percentage.map(u32::from),
+        cpu_temperature,
         codes: node.codes,
         last_update: node.last_update.map(|t| t.to_rfc3339()),
         last_punch: node.last_punch.map(|t| t.to_rfc3339()),
@@ -360,6 +394,7 @@ mod tests {
     use super::*;
     use yaroc_common::status::{CellNetworkType, CellSignalInfo, MiniCallHome};
     use yaroc_receiver::logs::MiniCallHomeLog;
+    use yaroc_receiver::state::{NodeInfo as NodeInfoRs, SignalInfo};
     use yaroc_receiver::system_info::HostInfo as HostInfoRs;
 
     #[test]
@@ -438,5 +473,47 @@ mod tests {
         let event_disc = EventRs::CellularLog(cell_log_disconnected);
         let js_event_disc = MqttClient::convert_event(event_disc);
         assert!(js_event_disc.is_none());
+    }
+
+    #[test]
+    fn test_convert_event_node_infos() {
+        let ts = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
+        let js_event = MqttClient::convert_event(EventRs::NodeInfos(vec![
+            NodeInfoRs {
+                name: "cell01".to_string(),
+                signal_info: SignalInfo::Cell(CellSignalInfo {
+                    network_type: CellNetworkType::Lte,
+                    rsrp_dbm: -85,
+                    snr_cb: 150,
+                    cellid: None,
+                }),
+                battery_percentage: Some(88),
+                cpu_temperature: Some(47.2),
+                codes: vec![31],
+                last_update: Some(ts),
+                last_punch: None,
+            },
+            NodeInfoRs {
+                name: "disc01".to_string(),
+                signal_info: SignalInfo::Unknown,
+                battery_percentage: None,
+                cpu_temperature: None,
+                codes: vec![],
+                last_update: None,
+                last_punch: None,
+            },
+        ]))
+        .unwrap();
+
+        let json = serde_json::to_value(&js_event).unwrap();
+        assert_eq!(json["payload"][0]["signalStrength"], serde_json::json!(4));
+        assert_eq!(
+            json["payload"][0]["cpuTemperature"],
+            serde_json::json!(47.2)
+        );
+        assert_eq!(json["payload"][1]["signalStrength"], serde_json::json!(0));
+        let disc_obj = json["payload"][1].as_object().unwrap();
+        assert!(!disc_obj.contains_key("cpuTemperature"));
+        assert!(!disc_obj.contains_key("batteryPercentage"));
     }
 }
