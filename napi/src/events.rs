@@ -117,24 +117,34 @@ impl NodeCache {
                     if let Some(node) = lookup_node(mac) {
                         let was_connected = entry.signal_strength != SignalStrength::Disconnected;
                         let updated = NodeInfo::from(node);
-                        if mac.is_meshtastic()
-                            && was_connected
-                            && updated.signal_strength == SignalStrength::Disconnected
+                        if was_connected && updated.signal_strength == SignalStrength::Disconnected
                         {
-                            timed_out.push((mac.to_string(), updated.name.clone()));
+                            timed_out.push((mac, mac.to_string(), updated.name.clone()));
                         }
                         *entry = updated;
                     }
                 }
-                timed_out.sort_by(|a, b| a.0.cmp(&b.0));
-                for (mac_address, name) in timed_out {
-                    events.push(YarocEvent::MeshtasticLog(MeshtasticLogPayload {
-                        mac_address,
-                        text: format!("{name} timed out"),
-                        signal_strength: SignalStrength::Disconnected,
-                        channel: None,
-                        gateway_id: None,
-                    }));
+                timed_out.sort_by(|a, b| a.1.cmp(&b.1));
+                for (mac, mac_address, name) in timed_out {
+                    if mac.is_meshtastic() {
+                        events.push(YarocEvent::MeshtasticLog(MeshtasticLogPayload {
+                            mac_address,
+                            text: format!("{name} timed out"),
+                            signal_strength: SignalStrength::Disconnected,
+                            channel: None,
+                            gateway_id: None,
+                        }));
+                    } else {
+                        events.push(YarocEvent::CellularLog(CellularLogPayload {
+                            mac_address,
+                            text: format!("{name} timed out"),
+                            signal_strength: Some(SignalStrength::Disconnected),
+                            network_type: None,
+                            rsrp_dbm: None,
+                            snr: None,
+                            battery_percentage: None,
+                        }));
+                    }
                 }
             } else if let Some(mac) = updated_mac
                 && let Some(node) = lookup_node(mac)
@@ -492,6 +502,16 @@ mod tests {
         assert_eq!(node.signal_strength, SignalStrength::Disconnected);
         assert_eq!(node.network_type, None);
 
+        // NodeInfos immediately after explicit cellular disconnect does NOT re-emit CellularLog
+        let post_disc_events = cache.process_event(
+            |m| fleet.node_info(m),
+            EventRs::NodeInfos(fleet.node_infos()),
+        );
+        assert!(matches!(
+            post_disc_events.as_slice(),
+            [YarocEvent::NodeInfos(_)]
+        ));
+
         // 4. NodeInfos snapshot refreshes cached entries (e.g. after timeout)
         fleet
             .process_mqtt_message(MqttMessage::CellularStatus(
@@ -632,7 +652,94 @@ mod tests {
     }
 
     #[test]
-    fn test_multiple_meshtastic_timeouts_sorted_and_cellular_ignored() {
+    fn test_cellular_timeout_emits_disconnected_cellular_log_once() {
+        let mac = MacAddress::try_from("1234567890ab").unwrap();
+        let ts = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
+        let cache = NodeCache::default();
+
+        let cell_mch = CellularLogMessage::MCH(MiniCallHomeLog {
+            mini_call_home: MiniCallHome::default(),
+            host_info: HostInfoRs {
+                name: "spe01".to_string(),
+                mac_address: mac,
+            },
+            latency: chrono::Duration::zero(),
+        });
+        let connected_node = NodeInfoRs {
+            name: "spe01".to_string(),
+            signal_info: SignalInfo::Cell(CellSignalInfo {
+                network_type: CellNetworkTypeRs::Lte,
+                rsrp_dbm: -85,
+                snr_cb: 120,
+                cellid: None,
+            }),
+            battery_percentage: Some(88),
+            cpu_temperature: None,
+            codes: vec![],
+            last_update: Some(ts),
+            last_punch: None,
+        };
+
+        // 1. Cellular node connects and is cached as connected
+        let initial_events = cache.process_event(
+            |_| Some(connected_node.clone()),
+            EventRs::CellularLog(cell_mch),
+        );
+        assert!(matches!(
+            initial_events.as_slice(),
+            [YarocEvent::CellularLog(_)]
+        ));
+
+        let disconnected_node = || NodeInfoRs {
+            name: "spe01".to_string(),
+            signal_info: SignalInfo::Unknown,
+            battery_percentage: None,
+            cpu_temperature: None,
+            codes: vec![],
+            last_update: Some(ts),
+            last_punch: None,
+        };
+
+        // 2. NodeInfos snapshot after cellular timeout emits CellularLog(Disconnected) then NodeInfos
+        let timeout_events = cache.process_event(
+            |_| Some(disconnected_node()),
+            EventRs::NodeInfos(vec![disconnected_node()]),
+        );
+        assert_eq!(timeout_events.len(), 2);
+        let YarocEvent::CellularLog(timeout_log) = &timeout_events[0] else {
+            panic!("Expected CellularLog timeout event before NodeInfos");
+        };
+        assert_eq!(timeout_log.mac_address, "1234567890ab");
+        assert_eq!(timeout_log.text, "spe01 timed out");
+        assert_eq!(
+            timeout_log.signal_strength,
+            Some(SignalStrength::Disconnected)
+        );
+        assert_eq!(timeout_log.network_type, None);
+        assert_eq!(timeout_log.rsrp_dbm, None);
+        assert_eq!(timeout_log.snr, None);
+        assert_eq!(timeout_log.battery_percentage, None);
+        let timeout_json = serde_json::to_value(&timeout_events[0]).unwrap();
+        let timeout_obj = timeout_json["payload"].as_object().unwrap();
+        assert!(!timeout_obj.contains_key("networkType"));
+        assert!(!timeout_obj.contains_key("rsrpDbm"));
+        assert!(!timeout_obj.contains_key("snr"));
+        assert!(!timeout_obj.contains_key("batteryPercentage"));
+        assert!(matches!(timeout_events[1], YarocEvent::NodeInfos(_)));
+
+        // 3. Subsequent periodic NodeInfos while still disconnected does NOT re-emit CellularLog
+        let repeat_events = cache.process_event(
+            |_| Some(disconnected_node()),
+            EventRs::NodeInfos(vec![disconnected_node()]),
+        );
+        assert!(matches!(
+            repeat_events.as_slice(),
+            [YarocEvent::NodeInfos(_)]
+        ));
+    }
+
+    #[test]
+    fn test_multiple_timeouts_sorted_for_meshtastic_and_cellular() {
         use meshtastic::protobufs::ServiceEnvelope;
         use yaroc_receiver::meshtastic::{MeshtasticLog, MshMetrics, RssiSnr};
 
@@ -728,19 +835,25 @@ mod tests {
             ]),
         );
 
-        assert_eq!(events.len(), 3);
+        assert_eq!(events.len(), 4);
         let [
             YarocEvent::MeshtasticLog(first),
-            YarocEvent::MeshtasticLog(second),
+            YarocEvent::CellularLog(second),
+            YarocEvent::MeshtasticLog(third),
             YarocEvent::NodeInfos(_),
         ] = events.as_slice()
         else {
-            panic!("Expected two MeshtasticLog timeout events followed by NodeInfos");
+            panic!(
+                "Expected sorted MeshtasticLog and CellularLog timeout events followed by NodeInfos"
+            );
         };
         assert_eq!(first.mac_address, "11112222");
         assert_eq!(first.text, "msh-lo timed out");
-        assert_eq!(second.mac_address, "feedbeef");
-        assert_eq!(second.text, "msh-hi timed out");
+        assert_eq!(second.mac_address, "1234567890ab");
+        assert_eq!(second.text, "spe01 timed out");
+        assert_eq!(second.signal_strength, Some(SignalStrength::Disconnected));
+        assert_eq!(third.mac_address, "feedbeef");
+        assert_eq!(third.text, "msh-hi timed out");
     }
 
     #[test]
