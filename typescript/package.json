@@ -1,6 +1,6 @@
 {
   "name": "@lukasp47/yaroc",
-  "version": "0.1.4",
+  "version": "0.2.0-beta.1",
   "description": "TypeScript/JavaScript bindings for YAROC",
   "license": "GPL-3.0-or-later",
   "repository": {
@@ -44,9 +44,9 @@
     "typescript": "^5.5.2"
   },
   "optionalDependencies": {
-    "@lukasp47/yaroc-darwin-arm64": "0.1.4",
-    "@lukasp47/yaroc-linux-arm64-gnu": "0.1.4",
-    "@lukasp47/yaroc-linux-x64-gnu": "0.1.4",
-    "@lukasp47/yaroc-win32-x64-msvc": "0.1.4"
+    "@lukasp47/yaroc-darwin-arm64": "0.2.0-beta.1",
+    "@lukasp47/yaroc-linux-arm64-gnu": "0.2.0-beta.1",
+    "@lukasp47/yaroc-linux-x64-gnu": "0.2.0-beta.1",
+    "@lukasp47/yaroc-win32-x64-msvc": "0.2.0-beta.1"
   }
 }
