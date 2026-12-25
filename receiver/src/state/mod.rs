@@ -1,7 +1,6 @@
 use chrono::DateTime;
 use chrono::prelude::*;
 use femtopb::Message as _;
-use futures::StreamExt;
 use log::{debug, error, info, trace, warn};
 use meshtastic::Message as _;
 use meshtastic::protobufs::{MeshPacket, ServiceEnvelope};
@@ -9,8 +8,6 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
-use tokio_util::time::DelayQueue;
-use tokio_util::time::delay_queue::Key;
 
 use crate::error::Error;
 use crate::logs::{CellularLogMessage, SiPunchLog};
@@ -24,8 +21,10 @@ use yaroc_common::proto::{Punches, Status};
 use yaroc_common::punch::SiPunch;
 use yaroc_common::status::{CellSignalInfo, SignalStrength, voltage_to_percent};
 
+mod timeouts;
 mod types;
 
+use timeouts::NodeTimeouts;
 pub use types::{Event, NodeInfo, SignalInfo};
 
 /// Connection and cellular signal state of a cellular node.
@@ -57,8 +56,6 @@ pub struct CellularNodeStatus {
     last_update: Option<DateTime<FixedOffset>>,
     /// Timestamp of the last recorded punch.
     last_punch: Option<DateTime<FixedOffset>>,
-    /// Internal tracking key for handling network timeouts.
-    pub timeout_key: Option<Key>,
 }
 
 impl CellularNodeStatus {
@@ -80,7 +77,6 @@ impl CellularNodeStatus {
     pub fn disconnect(&mut self, now: DateTime<FixedOffset>) {
         self.state = CellularState::Disconnected;
         self.last_update = Some(now);
-        self.timeout_key = None;
     }
 
     /// Translates raw battery voltage into a percentage and stores it.
@@ -169,8 +165,6 @@ pub struct MeshtasticNodeStatus {
     last_update: Option<DateTime<FixedOffset>>,
     /// The timestamp of the last punch recorded on this node.
     last_punch: Option<DateTime<FixedOffset>>,
-    /// Internal tracking key for handling network timeouts.
-    pub timeout_key: Option<Key>,
 }
 
 impl MeshtasticNodeStatus {
@@ -191,7 +185,6 @@ impl MeshtasticNodeStatus {
     /// Marks the node as disconnected, clearing any previous radio signal state.
     pub fn disconnect(&mut self) {
         self.state = MeshtasticState::Disconnected;
-        self.timeout_key = None;
     }
 
     /// Updates the node's battery percentage and updates the last status timestamp.
@@ -252,7 +245,7 @@ pub struct FleetState {
     /// State of all Meshtastic nodes.
     meshtastic_statuses: HashMap<MacAddress, MeshtasticNodeStatus>,
     /// Tracks timeouts of nodes to detect disconnects.
-    timeouts: DelayQueue<MacAddress>,
+    timeouts: NodeTimeouts,
     /// The minimum interval between node info broadcasts.
     node_infos_interval: Duration,
     /// The duration since the last activity before a cellular node is considered offline.
@@ -275,7 +268,7 @@ impl Default for FleetState {
             dns: HashMap::new(),
             cellular_statuses: HashMap::new(),
             meshtastic_statuses: HashMap::new(),
-            timeouts: DelayQueue::new(),
+            timeouts: NodeTimeouts::default(),
             node_infos_interval: Duration::from_secs(60),
             meshtastic_timeout: Duration::from_secs(600),
             cellular_timeout: Duration::from_secs(120),
@@ -409,8 +402,7 @@ impl FleetState {
         let log_message =
             CellularLogMessage::from_proto(status_proto, self.resolve(mac_address), now)?;
 
-        let mut notify = false;
-        let mut disconnected_timeout_key = None;
+        let mut disconnected = false;
         let status = self.cellular_node_status(mac_address);
         match &log_message {
             CellularLogMessage::MCH(mch_log) => {
@@ -424,9 +416,8 @@ impl FleetState {
                 }
             }
             CellularLogMessage::Disconnected { .. } => {
-                disconnected_timeout_key = status.timeout_key.take();
                 status.disconnect(now);
-                notify = true;
+                disconnected = true;
             }
             CellularLogMessage::DeviceEvent { .. } => {
                 if !status.is_connected() {
@@ -434,10 +425,8 @@ impl FleetState {
                 }
             }
         }
-        if let Some(key) = disconnected_timeout_key {
-            self.timeouts.remove(&key);
-        }
-        if notify {
+        if disconnected {
+            self.timeouts.cancel(&mac_address);
             self.node_infos_notify.notify_one();
         }
         Ok(log_message)
@@ -629,8 +618,8 @@ impl FleetState {
         let next_node_infos = self.last_node_info_push + self.node_infos_interval;
         tokio::select! {
             biased;
-            Some(expired) = self.timeouts.next(), if !self.timeouts.is_empty() => {
-                Self::expire_node(self, expired.into_inner())
+            Some(expired) = self.timeouts.next_expired(), if !self.timeouts.is_empty() => {
+                self.expire_node(expired);
             }
             _ = tokio::time::sleep_until(next_node_infos) => {}
             _ = self.node_infos_notify.notified() => {}
@@ -656,12 +645,7 @@ impl FleetState {
             self.node_infos_notify.notify_one();
             MeshtasticNodeStatus::new(host_info.name.clone())
         });
-        if let Some(key) = &status.timeout_key {
-            self.timeouts.reset(key, self.meshtastic_timeout);
-        } else {
-            let key = self.timeouts.insert(mac_addr, self.meshtastic_timeout);
-            status.timeout_key = Some(key);
-        }
+        self.timeouts.arm_or_reset(mac_addr, self.meshtastic_timeout);
         status
     }
 
@@ -673,12 +657,7 @@ impl FleetState {
             self.node_infos_notify.notify_one();
             CellularNodeStatus::new(host_info)
         });
-        if let Some(key) = &status.timeout_key {
-            self.timeouts.reset(key, self.cellular_timeout);
-        } else {
-            let key = self.timeouts.insert(mac_addr, self.cellular_timeout);
-            status.timeout_key = Some(key);
-        }
+        self.timeouts.arm_or_reset(mac_addr, self.cellular_timeout);
         status
     }
 }
@@ -893,12 +872,12 @@ mod test_punch {
             .expect("publish_node_infos should trigger on cellular timeout");
         assert_eq!(node_infos.len(), 1);
         assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
-        assert!(state.cellular_statuses[&mac].timeout_key.is_none());
+        assert!(!state.timeouts.has_pending(&mac));
 
         // Reconnecting after timeout should re-arm the timeout
         state.status_update(&buffer, mac, now).unwrap();
         std::assert_matches!(state.node_infos()[0].signal_info, SignalInfo::Cell(_));
-        assert!(state.cellular_statuses[&mac].timeout_key.is_some());
+        assert!(state.timeouts.has_pending(&mac));
 
         tokio::time::advance(Duration::from_secs(121)).await;
         let node_infos = tokio::time::timeout(Duration::from_secs(1), state.publish_node_infos())
