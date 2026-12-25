@@ -20,7 +20,7 @@ pub enum YarocEvent {
     NodeInfos(Vec<NodeInfo>),
 }
 
-pub(crate) fn convert_event(event: EventRs) -> Option<YarocEvent> {
+fn convert_event(event: EventRs) -> Option<YarocEvent> {
     match event {
         EventRs::CellularLog(cell_log) => match cell_log {
             CellularLogMessage::MCH(ref mch) => {
@@ -80,9 +80,11 @@ fn event_mac_address(event: &EventRs) -> Option<MacAddress> {
     match event {
         EventRs::CellularLog(cell_log) => Some(cell_log.mac_address()),
         EventRs::MeshtasticLog(msh_log, _) => Some(msh_log.host_info.mac_address),
-        EventRs::SiPunches(punches) | EventRs::SiPunchesMeshtastic(punches, _) => {
-            punches.first().map(|p| p.host_info.mac_address)
-        }
+        EventRs::SiPunches(punches) => punches.first().map(|p| p.host_info.mac_address),
+        EventRs::SiPunchesMeshtastic(punches, envelope) => punches
+            .first()
+            .map(|p| p.host_info.mac_address)
+            .or_else(|| envelope.packet.as_ref().map(|p| MacAddress::Meshtastic(p.from))),
         EventRs::NodeInfos(_) | EventRs::SiPunch(_) | EventRs::DeviceEvent { .. } => None,
     }
 }
@@ -739,5 +741,46 @@ mod tests {
         assert_eq!(first.text, "msh-lo timed out");
         assert_eq!(second.mac_address, "feedbeef");
         assert_eq!(second.text, "msh-hi timed out");
+    }
+
+    #[test]
+    fn test_empty_meshtastic_punches_updates_cache_from_envelope() {
+        use meshtastic::protobufs::{MeshPacket, ServiceEnvelope};
+        use yaroc_receiver::meshtastic::RssiSnr;
+
+        let mac = MacAddress::Meshtastic(0xdead_beef);
+        let ts = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
+        let cache = NodeCache::default();
+
+        let envelope = ServiceEnvelope {
+            channel_id: "LongFast".to_string(),
+            gateway_id: "!11223344".to_string(),
+            packet: Some(MeshPacket {
+                from: 0xdead_beef,
+                ..Default::default()
+            }),
+        };
+
+        let events = cache.process_event(
+            |m| {
+                (m == mac).then(|| NodeInfoRs {
+                    name: "msh01".to_string(),
+                    signal_info: SignalInfo::Meshtastic(RssiSnr::new(-100, 2.0, 0).unwrap()),
+                    battery_percentage: Some(80),
+                    cpu_temperature: None,
+                    codes: vec![],
+                    last_update: Some(ts),
+                    last_punch: None,
+                })
+            },
+            EventRs::SiPunchesMeshtastic(vec![], envelope),
+        );
+
+        assert!(matches!(events.as_slice(), [YarocEvent::SiPunches(p)] if p.is_empty()));
+        let cached = cache.get("deadbeef").expect(
+            "empty SiPunchesMeshtastic should populate NodeCache from envelope.packet.from",
+        );
+        assert_eq!(cached.name, "msh01");
+        assert_eq!(cached.signal_strength, SignalStrength::Excellent);
     }
 }

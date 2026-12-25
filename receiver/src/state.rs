@@ -464,7 +464,6 @@ impl FleetState {
     ) -> Result<Vec<SiPunchLog>, Error> {
         let punches = Punches::decode(payload)?;
         let host_info = self.resolve(mac_address);
-        let status = self.cellular_node_status(mac_address);
         let mut result = Vec::with_capacity(punches.punches.len());
         for punch in punches.punches.into_iter().flatten() {
             let si_punch_log = SiPunchLog::from_bytes(punch, host_info.clone(), now);
@@ -472,10 +471,15 @@ impl FleetState {
                 error!("Wrong punch format: {:?}", punch);
                 continue;
             };
-            status.punch(&si_punch_log.punch);
             result.push(si_punch_log);
             if !rest.is_empty() {
                 warn!("Residual bytes after parsing punch: {rest:?}");
+            }
+        }
+        if !result.is_empty() {
+            let status = self.cellular_node_status(mac_address);
+            for si_punch_log in &result {
+                status.punch(&si_punch_log.punch);
             }
         }
 
@@ -708,6 +712,7 @@ mod test_punch {
         // TODO: should propagate errors
         let punches = state.punches(&buf, MacAddress::default(), now).unwrap();
         assert_eq!(punches.len(), 0);
+        assert!(state.node_info(MacAddress::default()).is_none());
     }
 
     #[tokio::test]

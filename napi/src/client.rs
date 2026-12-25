@@ -8,9 +8,8 @@ use tokio_util::sync::CancellationToken;
 use yaroc_receiver::message_handler::{MessageHandler, MessageHandlerBuilder};
 use yaroc_receiver::mqtt::MqttConfig as MqttConfigRs;
 use yaroc_receiver::state::Event as EventRs;
-use yaroc_receiver::system_info::MacAddress;
 
-use crate::config::{DnsEntry, MqttConfig, parse_timezone};
+use crate::config::{DnsEntry, MqttConfig, parse_dns_entries, parse_timezone};
 use crate::events::NodeCache;
 use crate::status::NodeInfo;
 
@@ -67,14 +66,15 @@ impl MqttClient {
         let node_cache = self.node_cache.clone();
 
         napi::bindgen_prelude::spawn(async move {
-            let dns = dns
-                .into_iter()
-                .map(|entry| {
-                    let mac_address =
-                        MacAddress::try_from(entry.mac_address.as_str()).expect("Wrong MAC format");
-                    (entry.name, mac_address)
-                })
-                .collect::<Vec<_>>();
+            let dns = match parse_dns_entries(dns) {
+                Ok(parsed_dns) => parsed_dns,
+                Err(err) => {
+                    error!("{err}");
+                    let napi_err = napi::Error::from_reason(err);
+                    tsfn.call(Ok(Err(napi_err)), ThreadsafeFunctionCallMode::Blocking);
+                    return;
+                }
+            };
 
             let mqtt_configs = mqtt_configs.into_iter().map(MqttConfigRs::from).collect::<Vec<_>>();
 

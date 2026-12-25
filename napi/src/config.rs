@@ -3,6 +3,7 @@ use napi_derive::napi;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use yaroc_receiver::mqtt::MqttConfig as MqttConfigRs;
+use yaroc_receiver::system_info::MacAddress;
 
 #[napi(object)]
 #[derive(Serialize, Deserialize, Clone)]
@@ -37,6 +38,22 @@ impl From<MqttConfig> for MqttConfigRs {
             meshtastic_channel: config.meshtastic_channel,
         }
     }
+}
+
+pub(crate) fn parse_dns_entries(
+    dns: Vec<DnsEntry>,
+) -> std::result::Result<Vec<(String, MacAddress)>, String> {
+    dns.into_iter()
+        .map(|entry| {
+            let mac_address = MacAddress::try_from(entry.mac_address.as_str()).map_err(|_| {
+                format!(
+                    "Invalid MAC address '{}' for DNS entry '{}'",
+                    entry.mac_address, entry.name
+                )
+            })?;
+            Ok((entry.name, mac_address))
+        })
+        .collect()
 }
 
 pub(crate) fn parse_timezone(tz: &str) -> std::result::Result<FixedOffset, String> {
@@ -149,5 +166,38 @@ mod tests {
             both.credentials,
             Some(("user".to_string(), "secret".to_string()))
         );
+    }
+
+    #[test]
+    fn test_parse_dns_entries() {
+        let valid = parse_dns_entries(vec![
+            DnsEntry {
+                name: "spe01".to_string(),
+                mac_address: "1234567890ab".to_string(),
+            },
+            DnsEntry {
+                name: "msh01".to_string(),
+                mac_address: "!deadbeef".to_string(),
+            },
+        ])
+        .unwrap();
+        assert_eq!(
+            valid,
+            vec![
+                (
+                    "spe01".to_string(),
+                    MacAddress::try_from("1234567890ab").unwrap()
+                ),
+                ("msh01".to_string(), MacAddress::Meshtastic(0xdead_beef)),
+            ]
+        );
+
+        let err = parse_dns_entries(vec![DnsEntry {
+            name: "bad01".to_string(),
+            mac_address: "not-a-mac".to_string(),
+        }])
+        .unwrap_err();
+        assert!(err.contains("not-a-mac"), "unexpected error: {err}");
+        assert!(err.contains("bad01"), "unexpected error: {err}");
     }
 }

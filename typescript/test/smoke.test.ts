@@ -46,6 +46,23 @@ test('MqttClient reports an error for an invalid timezone', async () => {
   );
 });
 
+test('MqttClient reports an error for an invalid DNS MAC address', async () => {
+  const client = new MqttClient([{ name: 'bad01', macAddress: 'invalid-mac' }], []);
+
+  await assert.rejects(
+    new Promise<YarocEvent>((resolve, reject) => {
+      client.start((err, event) => {
+        if (err) {
+          reject(err);
+          return;
+        }
+        resolve(event);
+      });
+    }),
+    /Invalid MAC address 'invalid-mac' for DNS entry 'bad01'/,
+  );
+});
+
 test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemperature', () => {
   assert.equal(SignalStrength.Disconnected, 0);
   assert.equal(SignalStrength.Weak, 1);
