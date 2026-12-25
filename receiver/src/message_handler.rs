@@ -145,6 +145,7 @@ pub struct MessageHandlerBuilder {
     dns: Vec<(String, MacAddress)>,
     mqtt_configs: Vec<MqttConfig>,
     node_infos_interval: Duration,
+    cellular_timeout: Duration,
     meshtastic_timeout: Duration,
     fake_punch_config: Option<FakePunchConfig>,
     config: UsbSerialConfig,
@@ -158,6 +159,7 @@ impl Default for MessageHandlerBuilder {
             dns: Vec::new(),
             mqtt_configs: Vec::new(),
             node_infos_interval: Duration::from_secs(60),
+            cellular_timeout: Duration::from_secs(120),
             meshtastic_timeout: Duration::from_secs(600),
             config: UsbSerialConfig::default(),
             meshtastic_tcp: None,
@@ -188,6 +190,12 @@ impl MessageHandlerBuilder {
     /// Sets the node info publication interval.
     pub fn with_node_infos_interval(mut self, interval: Duration) -> Self {
         self.node_infos_interval = interval;
+        self
+    }
+
+    /// Sets the cellular node timeout.
+    pub fn with_cellular_timeout(mut self, timeout: Duration) -> Self {
+        self.cellular_timeout = timeout;
         self
     }
 
@@ -261,8 +269,10 @@ impl MessageHandlerBuilder {
             si_streams.push(stream.boxed());
         }
 
-        let mut fleet_state =
-            FleetState::new(self.dns, self.node_infos_interval, self.meshtastic_timeout);
+        let mut fleet_state = FleetState::new(self.dns)
+            .with_node_infos_interval(self.node_infos_interval)
+            .with_cellular_timeout(self.cellular_timeout)
+            .with_meshtastic_timeout(self.meshtastic_timeout);
         if let Some(timezone) = self.timezone {
             fleet_state = fleet_state.with_timezone(timezone);
         }
@@ -332,7 +342,7 @@ mod tests {
             let mesh_streams = SelectAll::from_iter([Self::rx_into_stream(mesh_packet_rx).boxed()]);
             let si_streams = SelectAll::from_iter([Self::rx_into_stream(punch_rx).boxed()]);
             let handler = Self {
-                fleet_state: FleetState::new(vec![], node_infos_interval, Duration::from_secs(600)),
+                fleet_state: FleetState::new(vec![]).with_node_infos_interval(node_infos_interval),
                 mesh_streams,
                 si_streams,
                 mqtt_streams,

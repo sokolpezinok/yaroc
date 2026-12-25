@@ -164,7 +164,6 @@ impl NodeCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
     use yaroc_common::punch::SiPunch as SiPunchRs;
     use yaroc_common::status::{
         CellNetworkType as CellNetworkTypeRs, CellSignalInfo, MiniCallHome,
@@ -428,11 +427,7 @@ mod tests {
         use yaroc_receiver::state::FleetState;
 
         let mac = MacAddress::try_from("1234567890ab").unwrap();
-        let mut fleet = FleetState::new(
-            vec![("spe01".to_string(), mac)],
-            Duration::from_secs(60),
-            Duration::from_secs(600),
-        );
+        let mut fleet = FleetState::new(vec![("spe01".to_string(), mac)]);
         let cache = NodeCache::default();
         assert!(cache.get("1234567890ab").is_none());
         assert!(cache.get("invalid").is_none());
@@ -537,7 +532,7 @@ mod tests {
 
         let mac1 = MacAddress::try_from("111111111111").unwrap();
         let mac2 = MacAddress::try_from("222222222222").unwrap();
-        let mut fleet = FleetState::new(vec![], Duration::from_secs(60), Duration::from_secs(600));
+        let mut fleet = FleetState::new(vec![]);
         let cache = NodeCache::default();
 
         // Two unmapped MACs both resolve to "Unknown"

@@ -346,19 +346,29 @@ impl FleetState {
     /// # Arguments
     ///
     /// * `dns` - Mapping of device friendly names to MAC addresses.
-    /// * `node_infos_interval` - Time interval for periodic status updates.
-    /// * `meshtastic_timeout` - Inactivity timeout limit for Meshtastic nodes.
-    pub fn new(
-        dns: Vec<(String, MacAddress)>,
-        node_infos_interval: Duration,
-        meshtastic_timeout: Duration,
-    ) -> Self {
+    pub fn new(dns: Vec<(String, MacAddress)>) -> Self {
         Self {
             dns: dns.into_iter().map(|(name, mac)| (mac, name)).collect(),
-            node_infos_interval,
-            meshtastic_timeout,
             ..Default::default()
         }
+    }
+
+    /// Sets the periodic status update interval.
+    pub fn with_node_infos_interval(mut self, interval: Duration) -> Self {
+        self.node_infos_interval = interval;
+        self
+    }
+
+    /// Sets the inactivity timeout limit for cellular nodes.
+    pub fn with_cellular_timeout(mut self, timeout: Duration) -> Self {
+        self.cellular_timeout = timeout;
+        self
+    }
+
+    /// Sets the inactivity timeout limit for Meshtastic nodes.
+    pub fn with_meshtastic_timeout(mut self, timeout: Duration) -> Self {
+        self.meshtastic_timeout = timeout;
+        self
     }
 
     /// Sets the timezone offset to use.
@@ -822,11 +832,7 @@ mod test_punch {
             })),
             ..Default::default()
         };
-        let mut state = FleetState::new(
-            vec![("spe01".to_owned(), MacAddress::default())],
-            Duration::from_secs(1),
-            Duration::from_secs(600),
-        );
+        let mut state = FleetState::new(vec![("spe01".to_owned(), MacAddress::default())]);
         let mut buffer = vec![0u8; status.encoded_len()];
         status.encode(&mut buffer.as_mut_slice()).unwrap();
         let tz = FixedOffset::east_opt(3600).unwrap();
@@ -862,11 +868,7 @@ mod test_punch {
             })),
             ..Default::default()
         };
-        let mut state = FleetState::new(
-            vec![("spe01".to_owned(), MacAddress::default())],
-            Duration::from_secs(60),
-            Duration::from_secs(600),
-        );
+        let mut state = FleetState::new(vec![("spe01".to_owned(), MacAddress::default())]);
         // Pretend we were connected first
         let status_node = state.cellular_node_status(MacAddress::default());
         status_node.state = CellularState::Cell(yaroc_common::status::CellSignalInfo {
