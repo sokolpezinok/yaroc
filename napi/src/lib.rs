@@ -225,29 +225,41 @@ impl MqttClient {
 
     fn convert_event(event: EventRs) -> Option<YarocEvent> {
         match event {
-            EventRs::CellularLog(cell_log) => {
-                let CellularLogMessage::MCH(ref mch) = cell_log else {
-                    return None;
-                };
-                let signal_strength = cell_log.signal_strength().map(Into::into);
-                let network_type = mch
-                    .mini_call_home
-                    .signal_info
-                    .and_then(|s| NetworkType::from_cell(s.network_type));
-                let rsrp = mch.mini_call_home.signal_info.as_ref().map(|s| i32::from(s.rsrp_dbm));
-                let snr =
-                    mch.mini_call_home.signal_info.as_ref().map(|s| f64::from(s.snr_cb) / 10.0);
-                let battery = mch.mini_call_home.batt_percents().map(u32::from);
-                Some(YarocEvent::CellularLog(CellularLogPayload {
-                    mac_address: cell_log.mac_address().to_string(),
-                    text: format!("{cell_log}"),
-                    signal_strength,
-                    network_type,
-                    rsrp_dbm: rsrp,
-                    snr,
-                    battery_percentage: battery,
-                }))
-            }
+            EventRs::CellularLog(cell_log) => match cell_log {
+                CellularLogMessage::MCH(ref mch) => {
+                    let signal_strength = cell_log.signal_strength().map(Into::into);
+                    let network_type = mch
+                        .mini_call_home
+                        .signal_info
+                        .and_then(|s| NetworkType::from_cell(s.network_type));
+                    let rsrp =
+                        mch.mini_call_home.signal_info.as_ref().map(|s| i32::from(s.rsrp_dbm));
+                    let snr =
+                        mch.mini_call_home.signal_info.as_ref().map(|s| f64::from(s.snr_cb) / 10.0);
+                    let battery = mch.mini_call_home.batt_percents().map(u32::from);
+                    Some(YarocEvent::CellularLog(CellularLogPayload {
+                        mac_address: cell_log.mac_address().to_string(),
+                        text: format!("{cell_log}"),
+                        signal_strength,
+                        network_type,
+                        rsrp_dbm: rsrp,
+                        snr,
+                        battery_percentage: battery,
+                    }))
+                }
+                CellularLogMessage::Disconnected { .. } => {
+                    Some(YarocEvent::CellularLog(CellularLogPayload {
+                        mac_address: cell_log.mac_address().to_string(),
+                        text: format!("{cell_log}"),
+                        signal_strength: Some(SignalStrength::Disconnected),
+                        network_type: None,
+                        rsrp_dbm: None,
+                        snr: None,
+                        battery_percentage: None,
+                    }))
+                }
+                CellularLogMessage::DeviceEvent { .. } => None,
+            },
             EventRs::SiPunches(si_punches) | EventRs::SiPunchesMeshtastic(si_punches, _) => Some(
                 YarocEvent::SiPunches(si_punches.into_iter().map(to_js_punch_log).collect()),
             ),
@@ -588,14 +600,33 @@ mod tests {
             panic!("Expected CellularLog event");
         }
 
-        // Case 2: Disconnected CellularLog
+        // Case 2: Disconnected CellularLog emits SignalStrength::Disconnected and omits optional metrics
         let cell_log_disconnected = CellularLogMessage::Disconnected {
-            host_info,
+            host_info: host_info.clone(),
             client: "test_client".to_string(),
         };
-        let event_disc = EventRs::CellularLog(cell_log_disconnected);
-        let js_event_disc = MqttClient::convert_event(event_disc);
-        assert!(js_event_disc.is_none());
+        let js_event_disc =
+            MqttClient::convert_event(EventRs::CellularLog(cell_log_disconnected)).unwrap();
+        let disc_json = serde_json::to_value(&js_event_disc).unwrap();
+        let disc_obj = disc_json["payload"].as_object().unwrap();
+        assert_eq!(disc_obj["macAddress"], serde_json::json!("1234567890ab"));
+        assert_eq!(
+            disc_obj["text"],
+            serde_json::json!("TestNode disconnected client: test_client")
+        );
+        assert_eq!(disc_obj["signalStrength"], serde_json::json!(0));
+        assert!(!disc_obj.contains_key("networkType"));
+        assert!(!disc_obj.contains_key("rsrpDbm"));
+        assert!(!disc_obj.contains_key("snr"));
+        assert!(!disc_obj.contains_key("batteryPercentage"));
+
+        // Case 3: DeviceEvent remains suppressed from CellularLog
+        let dev_event = CellularLogMessage::DeviceEvent {
+            host_info,
+            device_port: "/dev/ttyUSB0".to_string(),
+            added: true,
+        };
+        assert!(MqttClient::convert_event(EventRs::CellularLog(dev_event)).is_none());
     }
 
     #[test]
@@ -880,7 +911,7 @@ mod tests {
         assert_eq!(node.codes, vec![31]);
         assert!(node.last_punch.is_some());
 
-        // 3. Cellular Disconnected returns None JS event but immediately updates cache
+        // 3. Cellular Disconnected emits CellularLog(Disconnected) and immediately updates cache
         let disc_event = fleet
             .process_mqtt_message(MqttMessage::CellularStatus(
                 mac,
@@ -890,7 +921,14 @@ mod tests {
             .unwrap()
             .unwrap();
         let js_disc_event = process_event(|m| fleet.node_info(m), disc_event, &client.node_infos);
-        assert!(js_disc_event.is_none());
+        let Some(YarocEvent::CellularLog(disc_payload)) = js_disc_event else {
+            panic!("Expected CellularLog on disconnect");
+        };
+        assert_eq!(
+            disc_payload.signal_strength,
+            Some(SignalStrength::Disconnected)
+        );
+        assert_eq!(disc_payload.network_type, None);
 
         let node = client.get_node_info("1234567890ab".to_string()).unwrap();
         assert_eq!(node.signal_strength, SignalStrength::Disconnected);

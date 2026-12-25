@@ -88,4 +88,11 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
   assert.equal(cellLog.signalStrength, 3);
   assert.equal(cellLog.networkType, 'Nr5g');
   assert.equal(mshLog.signalStrength, 4);
+
+  const cellDisc: CellularLogPayload = {
+    macAddress: '1234567890ab',
+    text: 'Control 31 disconnected client: SIM7020',
+    signalStrength: SignalStrength.Disconnected,
+  };
+  assert.equal(cellDisc.signalStrength, 0);
 });
