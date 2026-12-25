@@ -45,7 +45,7 @@ import { MqttClient, MqttConfig, DnsEntry, SignalStrength } from '@lukasp47/yaro
 async function main() {
   // Define friendly names for MAC addresses
   const dns: DnsEntry[] = [
-    { name: 'Control 31', macAddress: 'b827eb78912e' }
+    { name: 'spe01', macAddress: 'b827eb78912e' }
   ];
 
   // Configure MQTT connections (supports multiple brokers for redundancy)
@@ -146,7 +146,7 @@ The repository includes a runnable command-line example in `examples/mqtt_exampl
 npm run mqtt_example
 
 # Run with custom broker and options
-npm run mqtt_example -- --url broker.emqx.io --dns "Control 31,b827eb78912e" --msh-channel "my-channel"
+npm run mqtt_example -- --url broker.emqx.io --dns "spe01,b827eb78912e" --msh-channel "my-channel"
 ```
 
 ## Development & Building from Source

@@ -55,7 +55,7 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
 
   const networkType: NetworkType = 'LoRa';
   const nodeInfo: NodeInfo = {
-    name: 'Control 31',
+    name: 'spe01',
     signalStrength: SignalStrength.Good,
     networkType,
     batteryPercentage: 84,
@@ -74,7 +74,7 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
 
   const cellLog: CellularLogPayload = {
     macAddress: '1234567890ab',
-    text: 'Control 31 12:00:00',
+    text: 'spe01 12:00:00',
     signalStrength: SignalStrength.Good,
     networkType: 'Nr5g',
   };
@@ -91,7 +91,7 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
 
   const cellDisc: CellularLogPayload = {
     macAddress: '1234567890ab',
-    text: 'Control 31 disconnected client: SIM7020',
+    text: 'spe01 disconnected client: SIM7020',
     signalStrength: SignalStrength.Disconnected,
   };
   const mshTimeout: MeshtasticLogPayload = {

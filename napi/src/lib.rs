@@ -768,7 +768,7 @@ mod tests {
             punch: SiPunchRs::new_send_last_record(1715004, 31, ts, 2),
             latency: chrono::Duration::milliseconds(250),
             host_info: HostInfoRs {
-                name: "Control 31".to_string(),
+                name: "spe01".to_string(),
                 mac_address: MacAddress::try_from("1234567890ab").unwrap(),
             },
             rssi_snr: None,
