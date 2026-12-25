@@ -1,6 +1,8 @@
+mod config;
 mod punch;
 mod status;
 
+pub use config::{DnsEntry, MqttConfig};
 pub use punch::{SiPunch, SiPunchLog};
 pub use status::{
     CellularLogPayload, HostInfo, MeshtasticLogPayload, NetworkType, NodeInfo, SignalStrength,
@@ -10,14 +12,12 @@ use log::error;
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi_derive::napi;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use yaroc_receiver::logs::CellularLogMessage;
 
-use chrono::FixedOffset;
 use yaroc_receiver::message_handler::{MessageHandler, MessageHandlerBuilder};
 use yaroc_receiver::mqtt::MqttConfig as MqttConfigRs;
 use yaroc_receiver::state::Event as EventRs;
@@ -31,26 +31,6 @@ pub enum YarocEvent {
     SiPunch(SiPunch),
     MeshtasticLog(MeshtasticLogPayload),
     NodeInfos(Vec<NodeInfo>),
-}
-
-#[napi(object)]
-#[derive(Serialize, Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct DnsEntry {
-    pub name: String,
-    pub mac_address: String,
-}
-
-#[napi(object)]
-#[derive(Serialize, Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct MqttConfig {
-    pub url: String,
-    pub port: u16,
-    pub username: Option<String>,
-    pub password: Option<String>,
-    pub keep_alive_secs: u32,
-    pub meshtastic_channel: Option<String>,
 }
 
 #[napi]
@@ -174,23 +154,14 @@ impl MqttClient {
 
             let mqtt_configs = mqtt_configs
                 .into_iter()
-                .map(|config| MqttConfigRs {
-                    url: config.url,
-                    port: config.port,
-                    credentials: match (config.username, config.password) {
-                        (Some(u), Some(p)) => Some((u, p)),
-                        _ => None,
-                    },
-                    keep_alive: Duration::from_secs(u64::from(config.keep_alive_secs)),
-                    meshtastic_channel: config.meshtastic_channel,
-                })
+                .map(MqttConfigRs::from)
                 .collect::<Vec<_>>();
 
             let mut builder =
                 MessageHandlerBuilder::new().with_dns(dns).with_mqtt_configs(mqtt_configs);
 
             if let Some(ref tz_str) = timezone {
-                match parse_timezone(tz_str) {
+                match config::parse_timezone(tz_str) {
                     Ok(parsed_tz) => {
                         builder = builder.with_timezone(parsed_tz);
                     }
@@ -318,49 +289,11 @@ fn handle_event(
     }
 }
 
-fn parse_timezone(tz: &str) -> std::result::Result<FixedOffset, String> {
-    if tz == "UTC" || tz == "GMT" {
-        return Ok(FixedOffset::east_opt(0).unwrap());
-    }
-
-    // Try parsing ISO 8601 offset format: +HH:MM or -HH:MM
-    let chars: Vec<char> = tz.chars().collect();
-    if chars.len() == 6
-        && (chars[0] == '+' || chars[0] == '-')
-        && chars[3] == ':'
-        && let (Ok(hours), Ok(minutes)) = (
-            chars[1..3].iter().collect::<String>().parse::<i32>(),
-            chars[4..6].iter().collect::<String>().parse::<i32>(),
-        )
-        && (0..24).contains(&hours)
-        && (0..60).contains(&minutes)
-    {
-        let offset_secs = hours * 3600 + minutes * 60;
-        return if chars[0] == '+' {
-            FixedOffset::east_opt(offset_secs).ok_or_else(|| "Offset out of bounds".to_string())
-        } else {
-            FixedOffset::west_opt(offset_secs).ok_or_else(|| "Offset out of bounds".to_string())
-        };
-    }
-
-    // Try parsing as integer seconds offset (e.g. 7200 for UTC+2)
-    if let Ok(offset_secs) = tz.parse::<i32>() {
-        return if offset_secs >= 0 {
-            FixedOffset::east_opt(offset_secs).ok_or_else(|| "Offset out of bounds".to_owned())
-        } else {
-            FixedOffset::west_opt(-offset_secs).ok_or_else(|| "Offset out of bounds".to_owned())
-        };
-    }
-
-    Err(format!(
-        "Invalid timezone offset format: '{tz}'. Supported formats are '+HH:MM', '-HH:MM', '+HHMM', '-HHMM', 'UTC' and 'GMT'."
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    use std::time::Duration;
     use yaroc_common::punch::SiPunch as SiPunchRs;
     use yaroc_common::status::{
         CellNetworkType as CellNetworkTypeRs, CellSignalInfo, MiniCallHome,
@@ -368,37 +301,6 @@ mod tests {
     use yaroc_receiver::logs::MiniCallHomeLog;
     use yaroc_receiver::state::{NodeInfo as NodeInfoRs, SignalInfo};
     use yaroc_receiver::system_info::HostInfo as HostInfoRs;
-
-    #[test]
-    fn test_parse_timezone() {
-        assert_eq!(
-            parse_timezone("UTC").unwrap(),
-            FixedOffset::east_opt(0).unwrap()
-        );
-        assert_eq!(
-            parse_timezone("GMT").unwrap(),
-            FixedOffset::east_opt(0).unwrap()
-        );
-        assert_eq!(
-            parse_timezone("+02:00").unwrap(),
-            FixedOffset::east_opt(7200).unwrap()
-        );
-        assert_eq!(
-            parse_timezone("-05:30").unwrap(),
-            FixedOffset::west_opt(19800).unwrap()
-        );
-        assert_eq!(
-            parse_timezone("3600").unwrap(),
-            FixedOffset::east_opt(3600).unwrap()
-        );
-        assert_eq!(
-            parse_timezone("-7200").unwrap(),
-            FixedOffset::west_opt(7200).unwrap()
-        );
-        assert!(parse_timezone("Invalid").is_err());
-        assert!(parse_timezone("+2:00").is_err());
-        assert!(parse_timezone("+02:0").is_err());
-    }
 
     #[test]
     fn test_convert_event_cellular_log() {
