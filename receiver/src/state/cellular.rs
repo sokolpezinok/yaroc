@@ -180,7 +180,7 @@ pub(super) fn decode_punches(
         let si_punch_log = SiPunchLog::from_bytes(punch, host_info.clone(), now);
         let Some((si_punch_log, rest)) = si_punch_log else {
             error!("Wrong punch format: {:?}", punch);
-            continue;
+            return Err(yaroc_common::error::Error::ParseError.into());
         };
         result.push(si_punch_log);
         if !rest.is_empty() {
@@ -317,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn test_decode_punches_invalid_skipped() {
+    fn test_decode_punches_invalid_returns_error() {
         let punches_slice: &[&[u8]] = &[b"\x12\x43\xa7"];
         let punches = Punches {
             punches: Repeated::from_slice(punches_slice),
@@ -327,8 +327,11 @@ mod tests {
         punches.encode(&mut buf.as_mut_slice()).unwrap();
 
         let host = HostInfo::new("spe01", MacAddress::default());
-        let punch_logs = decode_punches(&buf, host, Local::now().into()).unwrap();
-        assert!(punch_logs.is_empty());
+        let err = decode_punches(&buf, host, Local::now().into()).unwrap_err();
+        assert!(matches!(
+            err,
+            crate::error::Error::CommonError(yaroc_common::error::Error::ParseError)
+        ));
     }
 
     #[test]

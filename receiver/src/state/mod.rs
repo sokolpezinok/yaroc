@@ -421,9 +421,11 @@ mod tests {
 
         let mut state = FleetState::default();
         let now = Local::now().into();
-        // TODO: should propagate errors
-        let punches = state.punches(&buf, MacAddress::default(), now).unwrap();
-        assert_eq!(punches.len(), 0);
+        let err = state.punches(&buf, MacAddress::default(), now).unwrap_err();
+        assert!(matches!(
+            err,
+            Error::CommonError(yaroc_common::error::Error::ParseError)
+        ));
         assert!(state.node_info(MacAddress::default()).is_none());
     }
 
