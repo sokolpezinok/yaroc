@@ -183,6 +183,18 @@ impl CellularNodeStatus {
     }
 }
 
+/// Connection and radio signal state of a Meshtastic node.
+#[derive(Default, Clone, Debug, PartialEq)]
+enum MeshtasticState {
+    /// The node is disconnected or has timed out.
+    #[default]
+    Disconnected,
+    /// Connected via a USB cable or over MQTT without LoRa transmission.
+    OverWire,
+    /// Connected over LoRa with RSSI and SNR metrics.
+    LoRa(RssiSnr),
+}
+
 /// Tracks the diagnostic status and accumulated station codes of a Meshtastic node.
 #[derive(Default, Clone)]
 pub struct MeshtasticNodeStatus {
@@ -190,8 +202,8 @@ pub struct MeshtasticNodeStatus {
     pub name: String,
     /// Battery level in percent, if available.
     battery_percentage: Option<u8>,
-    /// The RSSI and SNR connection metrics of the last transmission.
-    pub rssi_snr: Option<RssiSnr>,
+    /// Connection and radio signal state of the node.
+    state: MeshtasticState,
     /// Geographical coordinates and altitude of the node.
     pub position: Option<yaroc_common::status::Position>,
     /// Station codes that have been transmitted through this node.
@@ -200,8 +212,6 @@ pub struct MeshtasticNodeStatus {
     last_update: Option<DateTime<FixedOffset>>,
     /// The timestamp of the last punch recorded on this node.
     last_punch: Option<DateTime<FixedOffset>>,
-    /// Indicates whether the node is currently considered active.
-    connected: bool,
     /// Internal tracking key for handling network timeouts.
     pub timeout_key: Option<Key>,
 }
@@ -211,14 +221,19 @@ impl MeshtasticNodeStatus {
     pub fn new(name: String) -> Self {
         Self {
             name,
-            connected: true,
+            state: MeshtasticState::OverWire,
             ..Default::default()
         }
     }
 
-    /// Marks the node as disconnected.
+    /// Returns whether the node is currently considered connected.
+    pub fn is_connected(&self) -> bool {
+        !matches!(self.state, MeshtasticState::Disconnected)
+    }
+
+    /// Marks the node as disconnected, clearing any previous radio signal state.
     pub fn disconnect(&mut self) {
-        self.connected = false;
+        self.state = MeshtasticState::Disconnected;
         self.timeout_key = None;
     }
 
@@ -228,35 +243,33 @@ impl MeshtasticNodeStatus {
         self.last_update = Some(now);
     }
 
-    /// Updates the RSSI and SNR details, marking the node as connected.
+    /// Updates the RSSI and SNR details, marking the node as connected over LoRa.
     pub fn update_rssi_snr(&mut self, rssi_snr: RssiSnr, now: DateTime<FixedOffset>) {
-        self.connected = true;
-        self.rssi_snr = Some(rssi_snr);
+        self.state = MeshtasticState::LoRa(rssi_snr);
         self.last_update = Some(now);
     }
 
-    /// Clears the RSSI and SNR state, for instance, on link degradation.
+    /// Marks the node as connected over wire (USB/MQTT) with no LoRa signal metrics.
     pub fn clear_rssi_snr(&mut self, now: DateTime<FixedOffset>) {
-        self.rssi_snr = None;
+        self.state = MeshtasticState::OverWire;
         self.last_update = Some(now);
     }
 
     /// Registers a punch event, updating the last punch timestamp and adding the station code.
     pub fn punch(&mut self, punch: &SiPunch) {
-        self.connected = true;
+        if !self.is_connected() {
+            self.state = MeshtasticState::OverWire;
+        }
         self.last_punch = self.last_punch.max(Some(punch.time));
         self.codes.insert(punch.code);
     }
 
     /// Serializes this Meshtastic node status into a standard [`NodeInfo`].
     pub fn serialize(&self) -> NodeInfo {
-        let signal_info = if self.connected {
-            match &self.rssi_snr {
-                Some(rssi_snr) => SignalInfo::Meshtastic(rssi_snr.clone()),
-                None => SignalInfo::MeshtasticOverWire,
-            }
-        } else {
-            SignalInfo::Disconnected
+        let signal_info = match &self.state {
+            MeshtasticState::Disconnected => SignalInfo::Disconnected,
+            MeshtasticState::OverWire => SignalInfo::MeshtasticOverWire,
+            MeshtasticState::LoRa(rssi_snr) => SignalInfo::Meshtastic(rssi_snr.clone()),
         };
         NodeInfo {
             name: self.name.clone(),
@@ -628,6 +641,8 @@ impl FleetState {
         }
         if let Some(rssi_snr) = rssi_snr {
             status.update_rssi_snr(rssi_snr, now);
+        } else {
+            status.clear_rssi_snr(now);
         }
         Ok(punches)
     }
@@ -666,6 +681,7 @@ impl FleetState {
             MacAddress::Meshtastic(mac_address) => {
                 if let Some(status) =
                     self.meshtastic_statuses.get_mut(&MacAddress::Meshtastic(mac_address))
+                    && status.is_connected()
                 {
                     status.disconnect();
                     info!("Meshtastic node {} timed out", status.name);
@@ -1322,21 +1338,21 @@ mod test_meshtastic {
         assert!(node_info.last_update.is_some());
 
         let last_update = node_info.last_update;
-        // Disconnect and ensure connected is false and last_update does not change
+        // Disconnect clears previous RssiSnr and leaves last_update unchanged
         status.disconnect();
         let node_info_disconnected = status.serialize();
         assert_eq!(node_info_disconnected.signal_info, SignalInfo::Disconnected);
         assert_eq!(node_info_disconnected.last_update, last_update);
 
-        // Ensure punch reconnects the node
+        // Punch without RssiSnr reconnects as OverWire without resurrecting stale RssiSnr
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03+01:00").unwrap();
         let punch = SiPunch::new_send_last_record(1715004, 47, time, 2);
         status.punch(&punch);
         let node_info_reconnected = status.serialize();
-        assert!(matches!(
+        assert_eq!(
             node_info_reconnected.signal_info,
-            SignalInfo::Meshtastic(_)
-        ));
+            SignalInfo::MeshtasticOverWire
+        );
     }
 
     #[tokio::test(start_paused = true)]
