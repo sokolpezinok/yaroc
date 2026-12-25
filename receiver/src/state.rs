@@ -850,6 +850,70 @@ mod test_punch {
         assert_eq!(node_infos[0].signal_info, SignalInfo::Unknown);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn test_cellular_timeout() {
+        let mac = MacAddress::Full(0x1234_5678_90ab);
+        let mut state = FleetState {
+            dns: HashMap::from([(mac, "spe01".to_owned())]),
+            node_infos_interval: Duration::from_secs(600),
+            cellular_timeout: Duration::from_secs(120),
+            ..Default::default()
+        };
+
+        let status = Status {
+            msg: Some(Msg::MiniCallHome(MiniCallHome {
+                network_type: EnumValue::Known(yaroc_common::proto::CellNetworkType::LteM),
+                rsrp_dbm: -80,
+                signal_snr_cb: 120,
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let mut buffer = vec![0u8; status.encoded_len()];
+        status.encode(&mut buffer.as_mut_slice()).unwrap();
+
+        let now = Local::now().into();
+        state.status_update(&buffer, mac, now).unwrap();
+
+        // Consume the initial new-node notification
+        let node_infos = state.publish_node_infos().await;
+        assert_eq!(node_infos.len(), 1);
+        std::assert_matches!(node_infos[0].signal_info, SignalInfo::Cell(_));
+
+        // Activity before the timeout expires should reset the timer
+        tokio::time::advance(Duration::from_secs(80)).await;
+        state.status_update(&buffer, mac, now).unwrap();
+        tokio::time::advance(Duration::from_secs(80)).await;
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), state.publish_node_infos())
+                .await
+                .is_err(),
+            "cellular node should not time out before cellular_timeout elapses since last update"
+        );
+        std::assert_matches!(state.node_infos()[0].signal_info, SignalInfo::Cell(_));
+
+        // Advancing past the remaining timeout should mark the node disconnected
+        tokio::time::advance(Duration::from_secs(40)).await;
+        let node_infos = tokio::time::timeout(Duration::from_secs(1), state.publish_node_infos())
+            .await
+            .expect("publish_node_infos should trigger on cellular timeout");
+        assert_eq!(node_infos.len(), 1);
+        assert_eq!(node_infos[0].signal_info, SignalInfo::Unknown);
+        assert!(state.cellular_statuses[&mac].timeout_key.is_none());
+
+        // Reconnecting after timeout should re-arm the timeout
+        state.status_update(&buffer, mac, now).unwrap();
+        std::assert_matches!(state.node_infos()[0].signal_info, SignalInfo::Cell(_));
+        assert!(state.cellular_statuses[&mac].timeout_key.is_some());
+
+        tokio::time::advance(Duration::from_secs(121)).await;
+        let node_infos = tokio::time::timeout(Duration::from_secs(1), state.publish_node_infos())
+            .await
+            .expect("publish_node_infos should trigger again after reconnect timeout");
+        assert_eq!(node_infos.len(), 1);
+        assert_eq!(node_infos[0].signal_info, SignalInfo::Unknown);
+    }
+
     #[tokio::test]
     async fn test_cellular_status_without_signal_info() {
         let mut state = FleetState::new(
