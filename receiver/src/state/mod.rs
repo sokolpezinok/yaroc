@@ -191,11 +191,18 @@ impl FleetState {
         mac_address: MacAddress,
         now: DateTime<FixedOffset>,
     ) -> crate::Result<CellularLogMessage> {
-        let log_message = cellular::decode_status(payload, self.resolve(mac_address), now)?;
-        let disconnected = self.cellular_node_status(mac_address).apply_log(&log_message, now);
-        if disconnected {
+        let host_info = self.resolve(mac_address);
+        let log_message = cellular::decode_status(payload, host_info.clone(), now)?;
+        if matches!(log_message, CellularLogMessage::Disconnected { .. }) {
+            let status = self.cellular_statuses.entry(mac_address).or_insert_with(|| {
+                info!("New cellular node discovered: {}", host_info.name);
+                CellularNodeStatus::new(host_info)
+            });
+            status.apply_log(&log_message, now);
             self.timeouts.cancel(&mac_address);
             self.node_infos_notify.notify_one();
+        } else {
+            self.cellular_node_status(mac_address).apply_log(&log_message, now);
         }
         Ok(log_message)
     }
@@ -884,6 +891,42 @@ mod tests {
 
         assert_eq!(node_infos.len(), 1);
         assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_cellular_disconnect_unknown_node_does_not_arm_timeout() {
+        use yaroc_common::proto::Disconnected;
+        let mac = MacAddress::Full(0x1234_5678_90ab);
+        let mut state = FleetState::new(vec![("spe01".to_owned(), mac)])
+            .with_node_infos_interval(Duration::from_secs(600));
+
+        let status = Status {
+            msg: Some(Msg::Disconnected(Disconnected {
+                client_name: "spe01",
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; status.encoded_len()];
+        status.encode(&mut buf.as_mut_slice()).unwrap();
+
+        let now = Local::now().into();
+        state.status_update(&buf, mac, now).unwrap();
+        assert!(!state.timeouts.has_pending(&mac));
+
+        let node_infos = tokio::time::timeout(Duration::from_secs(1), state.publish_node_infos())
+            .await
+            .expect("publish_node_infos should trigger immediately");
+        assert_eq!(node_infos.len(), 1);
+        assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
+        assert_eq!(node_infos[0].last_update, None);
+
+        // No duplicate notification should be pending
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), state.publish_node_infos())
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test(start_paused = true)]
