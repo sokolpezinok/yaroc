@@ -83,7 +83,7 @@ impl MeshtasticNodeStatus {
     pub(super) fn apply_log(&mut self, log: &MeshtasticLog, now: DateTime<FixedOffset>) {
         match log.metrics {
             MshMetrics::Battery { percent, .. } => {
-                self.update_battery(percent as u8, now);
+                self.update_battery(u8::try_from(percent).unwrap_or(u8::MAX), now);
             }
             MshMetrics::Position(position) => self.position = Some(position),
             // TODO: handle temperature
@@ -268,6 +268,28 @@ mod tests {
             status.serialize().signal_info,
             SignalInfo::MeshtasticOverWire
         );
+    }
+
+    #[test]
+    fn test_meshtastic_apply_log_saturates_battery_percent() {
+        let now = DateTime::parse_from_rfc3339("2026-06-19T10:00:00+01:00").unwrap();
+        let host = HostInfo::new("msh01", MacAddress::Meshtastic(0x1234));
+        let mut status = MeshtasticNodeStatus::new("msh01".to_string());
+
+        for (raw_percent, expected) in [(101, 101), (300, u8::MAX)] {
+            let log = MeshtasticLog {
+                metrics: MshMetrics::Battery {
+                    voltage: 4.2,
+                    percent: raw_percent,
+                },
+                host_info: host.clone(),
+                rssi_snr: None,
+                timestamp: now,
+                latency: Duration::zero(),
+            };
+            status.apply_log(&log, now);
+            assert_eq!(status.serialize().battery_percentage, Some(expected));
+        }
     }
 
     #[test]
