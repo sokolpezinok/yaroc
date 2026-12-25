@@ -3,6 +3,7 @@ use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi_derive::napi;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 use yaroc_receiver::message_handler::{MessageHandler, MessageHandlerBuilder};
@@ -18,6 +19,8 @@ pub struct MqttClient {
     dns: Vec<DnsEntry>,
     mqtt_configs: Vec<MqttConfig>,
     timezone: Option<String>,
+    cellular_timeout_secs: Option<u32>,
+    meshtastic_timeout_secs: Option<u32>,
     cancel_token: CancellationToken,
     node_cache: Arc<NodeCache>,
 }
@@ -29,11 +32,15 @@ impl MqttClient {
         dns: Vec<DnsEntry>,
         mqtt_configs: Vec<MqttConfig>,
         timezone: Option<String>,
+        cellular_timeout_secs: Option<u32>,
+        meshtastic_timeout_secs: Option<u32>,
     ) -> Self {
         Self {
             dns,
             mqtt_configs,
             timezone,
+            cellular_timeout_secs,
+            meshtastic_timeout_secs,
             cancel_token: CancellationToken::new(),
             node_cache: Arc::new(NodeCache::default()),
         }
@@ -63,6 +70,8 @@ impl MqttClient {
         let mqtt_configs = self.mqtt_configs.clone();
         let cancel_token = self.cancel_token.clone();
         let timezone = self.timezone.clone();
+        let cellular_timeout_secs = self.cellular_timeout_secs;
+        let meshtastic_timeout_secs = self.meshtastic_timeout_secs;
         let node_cache = self.node_cache.clone();
 
         napi::bindgen_prelude::spawn(async move {
@@ -80,6 +89,13 @@ impl MqttClient {
 
             let mut builder =
                 MessageHandlerBuilder::new().with_dns(dns).with_mqtt_configs(mqtt_configs);
+
+            if let Some(secs) = cellular_timeout_secs {
+                builder = builder.with_cellular_timeout(Duration::from_secs(u64::from(secs)));
+            }
+            if let Some(secs) = meshtastic_timeout_secs {
+                builder = builder.with_meshtastic_timeout(Duration::from_secs(u64::from(secs)));
+            }
 
             if let Some(ref tz_str) = timezone {
                 match parse_timezone(tz_str) {
