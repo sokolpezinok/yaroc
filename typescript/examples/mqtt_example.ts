@@ -82,9 +82,14 @@ async function main() {
       case 'SiPunch':
         console.log(`[SiPunch] ${event.payload.card} punched ${event.payload.code} at ${event.payload.time}`);
         break;
-      case 'MeshtasticLog':
-        console.log(`[MeshtasticLog] (Channel: ${event.payload.channel}, Gateway: ${event.payload.gatewayId}) ${event.payload.text}`);
+      case 'MeshtasticLog': {
+        const meta =
+          event.payload.channel !== undefined
+            ? ` (Channel: ${event.payload.channel}, Gateway: ${event.payload.gatewayId})`
+            : '';
+        console.log(`[MeshtasticLog]${meta} ${event.payload.text}`);
         break;
+      }
       case 'NodeInfos':
         console.log(
           '[NodeInfos]',

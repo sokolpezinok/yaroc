@@ -94,5 +94,13 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
     text: 'Control 31 disconnected client: SIM7020',
     signalStrength: SignalStrength.Disconnected,
   };
+  const mshTimeout: MeshtasticLogPayload = {
+    macAddress: 'deadbeef',
+    text: 'msh01 timed out',
+    signalStrength: SignalStrength.Disconnected,
+  };
   assert.equal(cellDisc.signalStrength, 0);
+  assert.equal(mshTimeout.signalStrength, 0);
+  assert.equal(mshTimeout.channel, undefined);
+  assert.equal(mshTimeout.gatewayId, undefined);
 });

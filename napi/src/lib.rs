@@ -144,8 +144,10 @@ pub struct MeshtasticLogPayload {
     pub mac_address: String,
     pub text: String,
     pub signal_strength: SignalStrength,
-    pub channel: String,
-    pub gateway_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gateway_id: Option<String>,
 }
 
 #[napi(object)]
@@ -269,8 +271,8 @@ impl MqttClient {
                     mac_address: msh_log.host_info.mac_address.to_string(),
                     text: format!("{msh_log}"),
                     signal_strength: msh_log.signal_strength().into(),
-                    channel: service_envelope.channel_id,
-                    gateway_id: service_envelope.gateway_id,
+                    channel: Some(service_envelope.channel_id),
+                    gateway_id: Some(service_envelope.gateway_id),
                 }))
             }
             EventRs::NodeInfos(node_infos) => Some(YarocEvent::NodeInfos(
@@ -399,17 +401,37 @@ fn process_event(
     lookup_node: impl Fn(MacAddress) -> Option<yaroc_receiver::state::NodeInfo>,
     event: EventRs,
     node_infos: &Mutex<HashMap<MacAddress, NodeInfo>>,
-) -> Option<YarocEvent> {
+) -> Vec<YarocEvent> {
     let updated_mac = event_mac_address(&event);
     let is_node_infos = matches!(event, EventRs::NodeInfos(_));
     let js_event = MqttClient::convert_event(event);
+    let mut events = Vec::new();
 
     if let Ok(mut guard) = node_infos.lock() {
         if is_node_infos {
+            let mut timed_out = Vec::new();
             for (&mac, entry) in guard.iter_mut() {
                 if let Some(node) = lookup_node(mac) {
-                    *entry = to_js_node_info(node);
+                    let was_connected = entry.signal_strength != SignalStrength::Disconnected;
+                    let updated = to_js_node_info(node);
+                    if mac.is_meshtastic()
+                        && was_connected
+                        && updated.signal_strength == SignalStrength::Disconnected
+                    {
+                        timed_out.push((mac.to_string(), updated.name.clone()));
+                    }
+                    *entry = updated;
                 }
+            }
+            timed_out.sort_by(|a, b| a.0.cmp(&b.0));
+            for (mac_address, name) in timed_out {
+                events.push(YarocEvent::MeshtasticLog(MeshtasticLogPayload {
+                    mac_address,
+                    text: format!("{name} timed out"),
+                    signal_strength: SignalStrength::Disconnected,
+                    channel: None,
+                    gateway_id: None,
+                }));
             }
         } else if let Some(mac) = updated_mac
             && let Some(node) = lookup_node(mac)
@@ -418,7 +440,11 @@ fn process_event(
         }
     }
 
-    js_event
+    if let Some(js_event) = js_event {
+        events.push(js_event);
+    }
+
+    events
 }
 
 fn handle_event(
@@ -427,7 +453,7 @@ fn handle_event(
     node_infos: &Mutex<HashMap<MacAddress, NodeInfo>>,
     tsfn: &ThreadsafeFunction<Result<serde_json::Value>, (), serde_json::Value>,
 ) {
-    if let Some(js_event) = process_event(|mac| handler.node_info(mac), event, node_infos) {
+    for js_event in process_event(|mac| handler.node_info(mac), event, node_infos) {
         match serde_json::to_value(&js_event) {
             Ok(js_val) => {
                 // TODO: emit Vec<SiPunchLog> as multiple events
@@ -791,8 +817,8 @@ mod tests {
         };
         assert_eq!(payload.mac_address, "deadbeef");
         assert_eq!(payload.signal_strength, SignalStrength::Excellent);
-        assert_eq!(payload.channel, "LongFast");
-        assert_eq!(payload.gateway_id, "!11223344");
+        assert_eq!(payload.channel.as_deref(), Some("LongFast"));
+        assert_eq!(payload.gateway_id.as_deref(), Some("!11223344"));
 
         let lora_log = MeshtasticLog {
             rssi_snr: Some(RssiSnr::new(-110, -2.5, 1).unwrap()),
@@ -882,8 +908,8 @@ mod tests {
             ))
             .unwrap()
             .unwrap();
-        let js_event = process_event(|m| fleet.node_info(m), mch_event, &client.node_infos);
-        assert!(matches!(js_event, Some(YarocEvent::CellularLog(_))));
+        let js_events = process_event(|m| fleet.node_info(m), mch_event, &client.node_infos);
+        assert!(matches!(js_events.as_slice(), [YarocEvent::CellularLog(_)]));
 
         let node = client.get_node_info("1234567890ab".to_string()).unwrap();
         assert_eq!(node.name, "spe01");
@@ -904,8 +930,12 @@ mod tests {
             ))
             .unwrap()
             .unwrap();
-        let js_punch_event = process_event(|m| fleet.node_info(m), punch_event, &client.node_infos);
-        assert!(matches!(js_punch_event, Some(YarocEvent::SiPunches(_))));
+        let js_punch_events =
+            process_event(|m| fleet.node_info(m), punch_event, &client.node_infos);
+        assert!(matches!(
+            js_punch_events.as_slice(),
+            [YarocEvent::SiPunches(_)]
+        ));
 
         let node = client.get_node_info("1234567890ab".to_string()).unwrap();
         assert_eq!(node.codes, vec![31]);
@@ -920,8 +950,9 @@ mod tests {
             ))
             .unwrap()
             .unwrap();
-        let js_disc_event = process_event(|m| fleet.node_info(m), disc_event, &client.node_infos);
-        let Some(YarocEvent::CellularLog(disc_payload)) = js_disc_event else {
+        let js_disc_events = process_event(|m| fleet.node_info(m), disc_event, &client.node_infos);
+        assert_eq!(js_disc_events.len(), 1);
+        let YarocEvent::CellularLog(disc_payload) = &js_disc_events[0] else {
             panic!("Expected CellularLog on disconnect");
         };
         assert_eq!(
@@ -993,5 +1024,87 @@ mod tests {
         assert_eq!(node2.name, "Unknown");
         assert_eq!(node2.cpu_temperature, Some(52.0));
         assert_eq!(node2.signal_strength, SignalStrength::Weak);
+    }
+
+    #[test]
+    fn test_meshtastic_timeout_emits_disconnected_meshtastic_log_once() {
+        use meshtastic::protobufs::ServiceEnvelope;
+        use yaroc_receiver::meshtastic::{MeshtasticLog, MshMetrics, RssiSnr};
+
+        let mac = MacAddress::Meshtastic(0xdead_beef);
+        let ts = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
+        let client = MqttClient::new(vec![], vec![], None);
+
+        let connected_node = || NodeInfoRs {
+            name: "msh01".to_string(),
+            signal_info: SignalInfo::Meshtastic(RssiSnr::new(-100, 2.0, 0).unwrap()),
+            battery_percentage: Some(80),
+            cpu_temperature: None,
+            codes: vec![],
+            last_update: Some(ts),
+            last_punch: None,
+        };
+        let disconnected_node = || NodeInfoRs {
+            signal_info: SignalInfo::Unknown,
+            ..connected_node()
+        };
+
+        // 1. Initial Meshtastic packet populates cache as connected
+        let msh_log = MeshtasticLog {
+            metrics: MshMetrics::Battery {
+                voltage: 4.0,
+                percent: 80,
+            },
+            host_info: HostInfoRs {
+                name: "msh01".to_string(),
+                mac_address: mac,
+            },
+            rssi_snr: Some(RssiSnr::new(-100, 2.0, 0).unwrap()),
+            timestamp: ts,
+            latency: chrono::Duration::zero(),
+        };
+        let envelope = ServiceEnvelope {
+            channel_id: "LongFast".to_string(),
+            gateway_id: "!11223344".to_string(),
+            packet: None,
+        };
+        let initial = process_event(
+            |_| Some(connected_node()),
+            EventRs::MeshtasticLog(msh_log, Box::new(envelope)),
+            &client.node_infos,
+        );
+        assert!(matches!(initial.as_slice(), [YarocEvent::MeshtasticLog(_)]));
+
+        // 2. Timeout triggers NodeInfos -> emits MeshtasticLog(Disconnected) + NodeInfos
+        let timeout_events = process_event(
+            |_| Some(disconnected_node()),
+            EventRs::NodeInfos(vec![disconnected_node()]),
+            &client.node_infos,
+        );
+        assert_eq!(timeout_events.len(), 2);
+        let YarocEvent::MeshtasticLog(timeout_log) = &timeout_events[0] else {
+            panic!("Expected MeshtasticLog before NodeInfos on timeout");
+        };
+        assert_eq!(timeout_log.mac_address, "deadbeef");
+        assert_eq!(timeout_log.text, "msh01 timed out");
+        assert_eq!(timeout_log.signal_strength, SignalStrength::Disconnected);
+        assert_eq!(timeout_log.channel, None);
+        assert_eq!(timeout_log.gateway_id, None);
+        let timeout_json = serde_json::to_value(&timeout_events[0]).unwrap();
+        let timeout_obj = timeout_json["payload"].as_object().unwrap();
+        assert!(!timeout_obj.contains_key("channel"));
+        assert!(!timeout_obj.contains_key("gatewayId"));
+        assert!(matches!(timeout_events[1], YarocEvent::NodeInfos(_)));
+
+        // 3. Subsequent periodic NodeInfos while still disconnected does NOT re-emit MeshtasticLog
+        let repeat_events = process_event(
+            |_| Some(disconnected_node()),
+            EventRs::NodeInfos(vec![disconnected_node()]),
+            &client.node_infos,
+        );
+        assert!(matches!(
+            repeat_events.as_slice(),
+            [YarocEvent::NodeInfos(_)]
+        ));
     }
 }
