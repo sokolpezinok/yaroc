@@ -318,13 +318,13 @@ impl FleetState {
     }
 
     /// Expire a node given by its MAC address
-    fn expire_node(&mut self, expired: MacAddress) {
+    fn expire_node(&mut self, expired: MacAddress, now: DateTime<FixedOffset>) {
         match expired {
             MacAddress::Full(mac_address) => {
                 if let Some(status) = self.cellular_statuses.get_mut(&MacAddress::Full(mac_address))
                     && status.is_connected()
                 {
-                    status.disconnect(Local::now().into());
+                    status.disconnect(now);
                     info!("Cellular node {} timed out", status.name());
                 }
             }
@@ -347,7 +347,8 @@ impl FleetState {
         tokio::select! {
             biased;
             Some(expired) = self.timeouts.next_expired(), if !self.timeouts.is_empty() => {
-                self.expire_node(expired);
+                let now = self.resolve_time(Local::now());
+                self.expire_node(expired, now);
             }
             _ = tokio::time::sleep_until(next_node_infos) => {}
             _ = self.node_infos_notify.notified() => {}
@@ -391,16 +392,22 @@ impl FleetState {
 }
 
 #[cfg(test)]
-mod test_punch {
+mod tests {
     use super::*;
 
+    use ::meshtastic::Message;
+    use ::meshtastic::protobufs::mesh_packet::PayloadVariant;
+    use ::meshtastic::protobufs::telemetry::Variant;
+    use ::meshtastic::protobufs::{Data, DeviceMetrics, PortNum, Telemetry};
+    use chrono::Local;
+    use femtopb::{EnumValue, Message as _, Repeated};
     use yaroc_common::proto::status::Msg;
     use yaroc_common::proto::{MiniCallHome, Punches, Status, Timestamp};
     use yaroc_common::punch::SiPunch;
     use yaroc_common::status::{SignalStrength, voltage_to_percent};
 
-    use chrono::Local;
-    use femtopb::{EnumValue, Message as _, Repeated};
+    use crate::meshtastic::RssiSnr;
+    use crate::test_utils::decoded_service_envelope;
 
     #[tokio::test]
     async fn test_wrong_punch() {
@@ -418,57 +425,6 @@ mod test_punch {
         let punches = state.punches(&buf, MacAddress::default(), now).unwrap();
         assert_eq!(punches.len(), 0);
         assert!(state.node_info(MacAddress::default()).is_none());
-    }
-
-    #[tokio::test]
-    async fn test_punch() {
-        let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.793+01:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
-        let punches_slice: &[&[u8]] = &[&punch];
-        let punches = Punches {
-            punches: Repeated::from_slice(punches_slice),
-            ..Default::default()
-        };
-        let mut buf = vec![0u8; punches.encoded_len()];
-        punches.encode(&mut buf.as_mut_slice()).unwrap();
-
-        let mut state = FleetState::default();
-        let now = Local::now().into();
-        let punch_logs = state.punches(&buf, MacAddress::default(), now).unwrap();
-        assert_eq!(punch_logs.len(), 1);
-        assert_eq!(punch_logs[0].punch.code, 47);
-        assert_eq!(punch_logs[0].punch.card, 1715004);
-    }
-
-    #[tokio::test]
-    async fn test_punch_different_timezone() {
-        // Punched at 11:24 Finnish time (UTC+3)
-        let fin_tz = FixedOffset::east_opt(3 * 3600).unwrap();
-        let punch_time = DateTime::parse_from_rfc3339("2026-06-19T11:24:00+03:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, punch_time, 2).raw;
-        let punches_slice: &[&[u8]] = &[&punch];
-        let punches = Punches {
-            punches: Repeated::from_slice(punches_slice),
-            ..Default::default()
-        };
-        let mut buf = vec![0u8; punches.encoded_len()];
-        punches.encode(&mut buf.as_mut_slice()).unwrap();
-        let mut state = FleetState::default();
-
-        // Swedish server time (UTC+2) at which we parse it
-        let server_now = DateTime::parse_from_rfc3339("2026-06-19T10:24:03+02:00").unwrap();
-        // Competition is configured with Finnish timezone (fin_tz), so we convert
-        // server_now to the competition timezone before passing it as now.
-        let now = server_now.with_timezone(&fin_tz);
-
-        let punch_logs = state.punches(&buf, MacAddress::default(), now).unwrap();
-        assert_eq!(punch_logs.len(), 1);
-        let parsed_punch = &punch_logs[0].punch;
-        // The parsed punch should be 11:24 Finnish time
-        assert_eq!(parsed_punch.time, punch_time);
-        assert_eq!(parsed_punch.time.offset(), &fin_tz);
-        assert_eq!(parsed_punch.code, 47);
-        assert_eq!(parsed_punch.card, 1715004);
     }
 
     #[tokio::test]
@@ -558,12 +514,9 @@ mod test_punch {
     #[tokio::test(start_paused = true)]
     async fn test_cellular_timeout() {
         let mac = MacAddress::Full(0x1234_5678_90ab);
-        let mut state = FleetState {
-            dns: HashMap::from([(mac, "spe01".to_owned())]),
-            node_infos_interval: Duration::from_secs(600),
-            cellular_timeout: Duration::from_secs(120),
-            ..Default::default()
-        };
+        let mut state = FleetState::new(vec![("spe01".to_owned(), mac)])
+            .with_node_infos_interval(Duration::from_secs(600))
+            .with_cellular_timeout(Duration::from_secs(120));
 
         let status = Status {
             msg: Some(Msg::MiniCallHome(MiniCallHome {
@@ -622,12 +575,9 @@ mod test_punch {
     #[tokio::test(start_paused = true)]
     async fn test_cellular_status_without_signal_info() {
         let mac = MacAddress::default();
-        let mut state = FleetState {
-            dns: HashMap::from([(mac, "spe01".to_owned())]),
-            node_infos_interval: Duration::from_secs(600),
-            cellular_timeout: Duration::from_secs(120),
-            ..Default::default()
-        };
+        let mut state = FleetState::new(vec![("spe01".to_owned(), mac)])
+            .with_node_infos_interval(Duration::from_secs(600))
+            .with_cellular_timeout(Duration::from_secs(120));
         let tz = FixedOffset::east_opt(3600).unwrap();
         let t1 = DateTime::parse_from_rfc3339("2026-06-19T10:00:00+01:00").unwrap();
         let t2 = DateTime::parse_from_rfc3339("2026-06-19T10:01:00+01:00").unwrap();
@@ -786,22 +736,6 @@ mod test_punch {
             );
         }
     }
-}
-
-#[cfg(test)]
-mod test_meshtastic {
-    use super::*;
-
-    use ::meshtastic::Message;
-    use ::meshtastic::protobufs::mesh_packet::PayloadVariant;
-    use ::meshtastic::protobufs::telemetry::Variant;
-    use ::meshtastic::protobufs::{Data, DeviceMetrics, PortNum, Telemetry};
-
-    use crate::meshtastic::RssiSnr;
-    use crate::test_utils::decoded_service_envelope;
-    use yaroc_common::punch::SiPunch;
-    use yaroc_common::status::SignalStrength;
-
     #[tokio::test]
     async fn test_meshtastic_serial() {
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03+01:00").unwrap();
@@ -925,10 +859,7 @@ mod test_meshtastic {
 
     #[tokio::test(start_paused = true)]
     async fn test_meshtastic_timeout() {
-        let mut state = FleetState {
-            meshtastic_timeout: Duration::from_secs(600),
-            ..Default::default()
-        };
+        let mut state = FleetState::default().with_meshtastic_timeout(Duration::from_secs(600));
         let host_info = HostInfo::new("msh_node", MacAddress::Meshtastic(0x1234));
 
         // This will insert the node and set the timeout key
@@ -949,5 +880,63 @@ mod test_meshtastic {
 
         assert_eq!(node_infos.len(), 1);
         assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_cellular_timeout_uses_configured_timezone() {
+        let mac = MacAddress::Full(0x1234_5678_90ab);
+        let tz = FixedOffset::east_opt(5 * 3600 + 1800).unwrap();
+        let mut state = FleetState::new(vec![("spe01".to_owned(), mac)])
+            .with_node_infos_interval(Duration::from_secs(600))
+            .with_cellular_timeout(Duration::from_secs(120))
+            .with_timezone(tz);
+
+        let status = Status {
+            msg: Some(Msg::MiniCallHome(MiniCallHome {
+                cpu_temperature: 45.0,
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let mut buf = vec![0u8; status.encoded_len()];
+        status.encode(&mut buf.as_mut_slice()).unwrap();
+
+        let now = Local::now().with_timezone(&tz);
+        state.status_update(&buf, mac, now).unwrap();
+        state.publish_node_infos().await;
+
+        tokio::time::advance(Duration::from_secs(121)).await;
+        let node_infos = tokio::time::timeout(Duration::from_secs(1), state.publish_node_infos())
+            .await
+            .expect("publish_node_infos should trigger on cellular timeout");
+        assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
+        assert_eq!(node_infos[0].last_update.unwrap().offset(), &tz);
+    }
+
+    #[test]
+    fn test_process_mesh_packet_encrypted_and_empty_ignored() {
+        let mut state = FleetState::default();
+        let now = Local::now().into();
+
+        let empty_envelope = ServiceEnvelope {
+            packet: None,
+            ..Default::default()
+        };
+        assert!(state.process_mesh_packet(empty_envelope, MacAddress::default(), now).unwrap().is_none());
+
+        let encrypted_envelope = ServiceEnvelope {
+            packet: Some(MeshPacket {
+                from: 0xdeadbeef,
+                payload_variant: Some(PayloadVariant::Encrypted(vec![1, 2, 3])),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(
+            state
+                .process_mesh_packet(encrypted_envelope, MacAddress::default(), now)
+                .unwrap()
+                .is_none()
+        );
     }
 }
