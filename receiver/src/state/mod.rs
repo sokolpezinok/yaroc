@@ -260,7 +260,7 @@ impl FleetState {
     ) -> crate::Result<Option<(MeshtasticLog, ServiceEnvelope)>> {
         let recv_position = self.get_position_name(recv_mac_address);
         let (meshtastic_log, service_envelope) =
-            meshtastic::decode_status_envelope(payload, now, &self.dns, recv_position)?;
+            MeshtasticLog::from_service_envelope(payload, now, &self.dns, recv_position)?;
         self.msh_status_update(&meshtastic_log, now);
         Ok(meshtastic_log.map(|log| (log, service_envelope)))
     }

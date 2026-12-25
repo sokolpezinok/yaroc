@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use chrono::{DateTime, FixedOffset};
 use meshtastic::Message as _;
@@ -6,8 +6,7 @@ use meshtastic::protobufs::{MeshPacket, ServiceEnvelope};
 
 use super::types::{NodeInfo, SignalInfo};
 use crate::logs::SiPunchLog;
-use crate::meshtastic::{MeshtasticLog, MshMetrics, PositionName, RssiSnr};
-use crate::system_info::MacAddress;
+use crate::meshtastic::{MeshtasticLog, MshMetrics, RssiSnr};
 use yaroc_common::punch::SiPunch;
 
 /// Connection and radio signal state of a Meshtastic node.
@@ -141,22 +140,6 @@ impl MeshtasticNodeStatus {
     }
 }
 
-/// Decodes a Meshtastic status `ServiceEnvelope` payload into an optional [`MeshtasticLog`] and envelope.
-pub(super) fn decode_status_envelope(
-    payload: &[u8],
-    now: DateTime<FixedOffset>,
-    dns: &HashMap<MacAddress, String>,
-    recv_position: Option<PositionName>,
-) -> crate::Result<(Option<MeshtasticLog>, ServiceEnvelope)> {
-    let service_envelope = ServiceEnvelope::decode(payload)?;
-    let meshtastic_log = if let Some(packet) = service_envelope.packet.clone() {
-        MeshtasticLog::from_mesh_packet(packet, now, dns, recv_position)?
-    } else {
-        None
-    };
-    Ok((meshtastic_log, service_envelope))
-}
-
 /// Decodes a Meshtastic serial `ServiceEnvelope` payload and extracts its inner `MeshPacket`.
 pub(super) fn decode_serial_envelope(
     payload: &[u8],
@@ -176,7 +159,7 @@ mod tests {
     use yaroc_common::status::Position;
 
     use crate::error::Error;
-    use crate::system_info::HostInfo;
+    use crate::system_info::{HostInfo, MacAddress};
 
     #[test]
     fn test_meshtastic_punch_monotonicity() {
@@ -290,18 +273,6 @@ mod tests {
             status.apply_log(&log, now);
             assert_eq!(status.serialize().battery_percentage, Some(expected));
         }
-    }
-
-    #[test]
-    fn test_decode_status_envelope_empty_packet() {
-        let envelope = ServiceEnvelope {
-            packet: None,
-            ..Default::default()
-        };
-        let payload = envelope.encode_to_vec();
-        let (log, _) =
-            decode_status_envelope(&payload, Local::now().into(), &HashMap::new(), None).unwrap();
-        assert!(log.is_none());
     }
 
     #[test]

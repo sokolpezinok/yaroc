@@ -142,12 +142,14 @@ impl MeshtasticLog {
         now: DateTime<FixedOffset>,
         dns: &HashMap<MacAddress, String>,
         recv_position: Option<PositionName>,
-    ) -> crate::Result<Option<Self>> {
+    ) -> crate::Result<(Option<Self>, ServiceEnvelope)> {
         let service_envelope = ServiceEnvelope::decode(payload)?;
-        let Some(packet) = service_envelope.packet else {
-            return Ok(None);
+        let meshtastic_log = if let Some(packet) = service_envelope.packet.clone() {
+            Self::from_mesh_packet(packet, now, dns, recv_position)?
+        } else {
+            None
         };
-        Self::from_mesh_packet(packet, now, dns, recv_position)
+        Ok((meshtastic_log, service_envelope))
     }
 
     /// Parse MeshtasticLog from a MeshPacket proto.
@@ -543,9 +545,9 @@ mod test_meshtastic {
         );
         let now = DateTime::from_timestamp(1735157447, 0).unwrap().fixed_offset();
         let dns = HashMap::from([(MacAddress::Meshtastic(0x123456), "yaroc1".to_owned())]);
-        let log_message = MeshtasticLog::from_service_envelope(&message, now, &dns, None)
-            .unwrap()
-            .unwrap();
+        let (log_message, _) =
+            MeshtasticLog::from_service_envelope(&message, now, &dns, None).unwrap();
+        let log_message = log_message.unwrap();
 
         assert_eq!(
             log_message.rssi_snr,
@@ -588,10 +590,9 @@ mod test_meshtastic {
             4.0,
         );
         let now = DateTime::from_timestamp(1735157447, 0).unwrap().fixed_offset();
-        let log_message =
-            MeshtasticLog::from_service_envelope(&message, now, &HashMap::new(), None)
-                .unwrap()
-                .unwrap();
+        let (log_message, _) =
+            MeshtasticLog::from_service_envelope(&message, now, &HashMap::new(), None).unwrap();
+        let log_message = log_message.unwrap();
 
         assert_eq!(
             log_message.rssi_snr,
@@ -635,9 +636,9 @@ mod test_meshtastic {
         for offset_secs in [5 * 3600 + 45 * 60, -4 * 3600] {
             let tz = FixedOffset::east_opt(offset_secs).unwrap();
             let now = DateTime::from_timestamp(1735156247, 0).unwrap().with_timezone(&tz);
-            let log_message = MeshtasticLog::from_service_envelope(&message, now, &dns, None)
-                .unwrap()
-                .unwrap();
+            let (log_message, _) =
+                MeshtasticLog::from_service_envelope(&message, now, &dns, None).unwrap();
+            let log_message = log_message.unwrap();
             assert_eq!(log_message.timestamp.offset(), &tz);
             assert_eq!(log_message.latency, Duration::seconds(5));
         }
@@ -660,9 +661,9 @@ mod test_meshtastic {
         for offset_secs in [5 * 3600 + 45 * 60, -4 * 3600] {
             let tz = FixedOffset::east_opt(offset_secs).unwrap();
             let now = DateTime::from_timestamp(1735156247, 0).unwrap().with_timezone(&tz);
-            let log_message = MeshtasticLog::from_service_envelope(&message, now, &dns, None)
-                .unwrap()
-                .unwrap();
+            let (log_message, _) =
+                MeshtasticLog::from_service_envelope(&message, now, &dns, None).unwrap();
+            let log_message = log_message.unwrap();
             assert_eq!(log_message.timestamp.offset(), &tz);
             match log_message.metrics {
                 MshMetrics::Position(pos) => assert_eq!(pos.timestamp.offset(), &tz),
