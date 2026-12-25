@@ -318,13 +318,13 @@ impl FleetState {
     }
 
     /// Expire a node given by its MAC address
-    fn expire_node(&mut self, expired: MacAddress, now: DateTime<FixedOffset>) {
+    fn expire_node(&mut self, expired: MacAddress) {
         match expired {
             MacAddress::Full(mac_address) => {
                 if let Some(status) = self.cellular_statuses.get_mut(&MacAddress::Full(mac_address))
                     && status.is_connected()
                 {
-                    status.disconnect(now);
+                    status.disconnect();
                     info!("Cellular node {} timed out", status.name());
                 }
             }
@@ -347,8 +347,7 @@ impl FleetState {
         tokio::select! {
             biased;
             Some(expired) = self.timeouts.next_expired(), if !self.timeouts.is_empty() => {
-                let now = self.resolve_time(Local::now());
-                self.expire_node(expired, now);
+                self.expire_node(expired);
             }
             _ = tokio::time::sleep_until(next_node_infos) => {}
             _ = self.node_infos_notify.notified() => {}
@@ -888,7 +887,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn test_cellular_timeout_uses_configured_timezone() {
+    async fn test_cellular_timeout_preserves_last_update() {
         let mac = MacAddress::Full(0x1234_5678_90ab);
         let tz = FixedOffset::east_opt(5 * 3600 + 1800).unwrap();
         let mut state = FleetState::new(vec![("spe01".to_owned(), mac)])
@@ -906,8 +905,8 @@ mod tests {
         let mut buf = vec![0u8; status.encoded_len()];
         status.encode(&mut buf.as_mut_slice()).unwrap();
 
-        let now = Local::now().with_timezone(&tz);
-        state.status_update(&buf, mac, now).unwrap();
+        let t1 = DateTime::parse_from_rfc3339("2026-06-19T10:00:00+05:30").unwrap();
+        state.status_update(&buf, mac, t1).unwrap();
         state.publish_node_infos().await;
 
         tokio::time::advance(Duration::from_secs(121)).await;
@@ -915,7 +914,7 @@ mod tests {
             .await
             .expect("publish_node_infos should trigger on cellular timeout");
         assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
-        assert_eq!(node_infos[0].last_update.unwrap().offset(), &tz);
+        assert_eq!(node_infos[0].last_update, Some(t1));
     }
 
     #[test]

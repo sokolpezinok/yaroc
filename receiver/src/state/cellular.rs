@@ -63,9 +63,8 @@ impl CellularNodeStatus {
     }
 
     /// Simulates or updates a disconnection event by clearing signal state.
-    pub fn disconnect(&mut self, now: DateTime<FixedOffset>) {
+    pub fn disconnect(&mut self) {
         self.state = CellularState::Disconnected;
-        self.last_update = Some(now);
     }
 
     /// Translates raw battery voltage into a percentage and stores it.
@@ -108,7 +107,7 @@ impl CellularNodeStatus {
                 false
             }
             CellularLogMessage::Disconnected { .. } => {
-                self.disconnect(now);
+                self.disconnect();
                 true
             }
             CellularLogMessage::DeviceEvent { .. } => {
@@ -245,7 +244,7 @@ mod tests {
         );
         assert_eq!(status.signal_strength(), SignalStrength::Excellent);
 
-        status.disconnect(now);
+        status.disconnect();
         assert_eq!(status.signal_strength(), SignalStrength::Disconnected);
     }
 
@@ -276,23 +275,26 @@ mod tests {
     #[test]
     fn test_cellular_apply_log_disconnect_and_device_event_reconnect() {
         let host = HostInfo::new("spe01", MacAddress::default());
-        let now = DateTime::parse_from_rfc3339("2026-06-19T10:00:00+01:00").unwrap();
+        let t1 = DateTime::parse_from_rfc3339("2026-06-19T10:00:00+01:00").unwrap();
+        let t2 = DateTime::parse_from_rfc3339("2026-06-19T10:05:00+01:00").unwrap();
         let mut status = CellularNodeStatus::new(host.clone());
+        status.mqtt_connect_update(None, t1);
 
         let disconnected = CellularLogMessage::Disconnected {
             host_info: host.clone(),
             client: "spe01".to_owned(),
         };
-        assert!(status.apply_log(&disconnected, now));
+        assert!(status.apply_log(&disconnected, t2));
         assert!(!status.is_connected());
         assert_eq!(status.serialize().signal_info, SignalInfo::Disconnected);
+        assert_eq!(status.serialize().last_update, Some(t1));
 
         let dev_event = CellularLogMessage::DeviceEvent {
             host_info: host,
             device_port: "/dev/ttyUSB0".to_owned(),
             added: true,
         };
-        assert!(!status.apply_log(&dev_event, now));
+        assert!(!status.apply_log(&dev_event, t2));
         assert!(status.is_connected());
         assert_eq!(status.serialize().signal_info, SignalInfo::Connected);
     }
