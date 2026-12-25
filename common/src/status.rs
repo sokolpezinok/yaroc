@@ -161,7 +161,7 @@ impl CellSignalInfo {
                     SignalStrength::Weak
                 }
             }
-            CellNetworkType::Unknown => SignalStrength::Fair,
+            CellNetworkType::Unknown => SignalStrength::Weak,
         }
     }
 }
@@ -564,6 +564,17 @@ mod test {
         assert_eq!(info.signal_strength(), SignalStrength::Fair);
 
         info.rsrp_dbm = -96;
+        assert_eq!(info.signal_strength(), SignalStrength::Weak);
+    }
+
+    #[test]
+    fn test_signal_strength_unknown() {
+        let info = CellSignalInfo {
+            network_type: CellNetworkType::Unknown,
+            rsrp_dbm: 0,
+            snr_cb: 0,
+            cellid: Some(0x30F65),
+        };
         assert_eq!(info.signal_strength(), SignalStrength::Weak);
     }
 
