@@ -29,8 +29,7 @@ pub(crate) fn convert_event(event: EventRs) -> Option<YarocEvent> {
                     .mini_call_home
                     .signal_info
                     .and_then(|s| NetworkType::from_cell(s.network_type));
-                let rsrp =
-                    mch.mini_call_home.signal_info.as_ref().map(|s| i32::from(s.rsrp_dbm));
+                let rsrp = mch.mini_call_home.signal_info.as_ref().map(|s| i32::from(s.rsrp_dbm));
                 let snr =
                     mch.mini_call_home.signal_info.as_ref().map(|s| f64::from(s.snr_cb) / 10.0);
                 let battery = mch.mini_call_home.batt_percents().map(u32::from);
@@ -206,8 +205,7 @@ mod tests {
             host_info: host_info.clone(),
             client: "test_client".to_string(),
         };
-        let js_event_disc =
-            convert_event(EventRs::CellularLog(cell_log_disconnected)).unwrap();
+        let js_event_disc = convert_event(EventRs::CellularLog(cell_log_disconnected)).unwrap();
         let disc_json = serde_json::to_value(&js_event_disc).unwrap();
         let disc_obj = disc_json["payload"].as_object().unwrap();
         assert_eq!(disc_obj["macAddress"], serde_json::json!("1234567890ab"));
@@ -500,7 +498,10 @@ mod tests {
                 encode_mch_status(-85, 150, 50.5),
             ))
             .unwrap();
-        cache.process_event(|m| fleet.node_info(m), EventRs::NodeInfos(fleet.node_infos()));
+        cache.process_event(
+            |m| fleet.node_info(m),
+            EventRs::NodeInfos(fleet.node_infos()),
+        );
         let node = cache.get("1234567890ab").unwrap();
         assert_eq!(node.signal_strength, SignalStrength::Excellent);
         assert_eq!(node.cpu_temperature, Some(50.5));
