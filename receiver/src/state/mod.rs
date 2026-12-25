@@ -1,9 +1,8 @@
 use chrono::DateTime;
 use chrono::prelude::*;
 use log::{debug, info, trace};
-use meshtastic::Message as _;
-use meshtastic::protobufs::{MeshPacket, ServiceEnvelope};
-use std::collections::{HashMap, HashSet};
+use ::meshtastic::protobufs::{MeshPacket, ServiceEnvelope};
+use std::collections::HashMap;
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -11,117 +10,21 @@ use tokio::time::Instant;
 use crate::error::Error;
 use crate::logs::{CellularLogMessage, SiPunchLog};
 use crate::meshtastic::{
-    MeshtasticLog, MshMetrics, POSITION_APP, PositionName, RssiSnr, SERIAL_APP, TELEMETRY_APP,
+    MeshtasticLog, POSITION_APP, PositionName, RssiSnr, SERIAL_APP, TELEMETRY_APP,
     punches_from_mesh_packet,
 };
 use crate::mqtt::Message as MqttMessage;
 use crate::system_info::{HostInfo, MacAddress};
-use yaroc_common::punch::SiPunch;
 
 mod cellular;
+mod meshtastic;
 mod timeouts;
 mod types;
 
 pub use cellular::CellularNodeStatus;
+pub use meshtastic::MeshtasticNodeStatus;
 use timeouts::NodeTimeouts;
 pub use types::{Event, NodeInfo, SignalInfo};
-
-/// Connection and radio signal state of a Meshtastic node.
-#[derive(Default, Clone, Debug, PartialEq)]
-enum MeshtasticState {
-    /// The node is disconnected or has timed out.
-    #[default]
-    Disconnected,
-    /// Connected via a USB cable or over MQTT without LoRa transmission.
-    OverWire,
-    /// Connected over LoRa with RSSI and SNR metrics.
-    LoRa(RssiSnr),
-}
-
-/// Tracks the diagnostic status and accumulated station codes of a Meshtastic node.
-#[derive(Default, Clone)]
-pub struct MeshtasticNodeStatus {
-    /// The hostname or identity of the Meshtastic device.
-    pub name: String,
-    /// Battery level in percent, if available.
-    battery_percentage: Option<u8>,
-    /// Connection and radio signal state of the node.
-    state: MeshtasticState,
-    /// Geographical coordinates and altitude of the node.
-    pub position: Option<yaroc_common::status::Position>,
-    /// Station codes that have been transmitted through this node.
-    codes: HashSet<u16>,
-    /// The timestamp of the last status update received.
-    last_update: Option<DateTime<FixedOffset>>,
-    /// The timestamp of the last punch recorded on this node.
-    last_punch: Option<DateTime<FixedOffset>>,
-}
-
-impl MeshtasticNodeStatus {
-    /// Creates a new status tracker for a Meshtastic node.
-    pub fn new(name: String) -> Self {
-        Self {
-            name,
-            state: MeshtasticState::OverWire,
-            ..Default::default()
-        }
-    }
-
-    /// Returns whether the node is currently considered connected.
-    pub fn is_connected(&self) -> bool {
-        !matches!(self.state, MeshtasticState::Disconnected)
-    }
-
-    /// Marks the node as disconnected, clearing any previous radio signal state.
-    pub fn disconnect(&mut self) {
-        self.state = MeshtasticState::Disconnected;
-    }
-
-    /// Updates the node's battery percentage and updates the last status timestamp.
-    pub fn update_battery(&mut self, percent: u8, now: DateTime<FixedOffset>) {
-        self.battery_percentage = Some(percent);
-        self.last_update = Some(now);
-    }
-
-    /// Updates the RSSI and SNR details, marking the node as connected over LoRa.
-    pub fn update_rssi_snr(&mut self, rssi_snr: RssiSnr, now: DateTime<FixedOffset>) {
-        self.state = MeshtasticState::LoRa(rssi_snr);
-        self.last_update = Some(now);
-    }
-
-    /// Marks the node as connected over wire (USB/MQTT) with no LoRa signal metrics.
-    pub fn clear_rssi_snr(&mut self, now: DateTime<FixedOffset>) {
-        self.state = MeshtasticState::OverWire;
-        self.last_update = Some(now);
-    }
-
-    /// Registers a punch event, updating the last punch timestamp and adding the station code.
-    pub fn punch(&mut self, punch: &SiPunch) {
-        if !self.is_connected() {
-            self.state = MeshtasticState::OverWire;
-        }
-        self.last_punch = self.last_punch.max(Some(punch.time));
-        self.codes.insert(punch.code);
-    }
-
-    /// Serializes this Meshtastic node status into a standard [`NodeInfo`].
-    pub fn serialize(&self) -> NodeInfo {
-        let signal_info = match &self.state {
-            MeshtasticState::Disconnected => SignalInfo::Disconnected,
-            MeshtasticState::OverWire => SignalInfo::MeshtasticOverWire,
-            MeshtasticState::LoRa(rssi_snr) => SignalInfo::Meshtastic(rssi_snr.clone()),
-        };
-        NodeInfo {
-            name: self.name.clone(),
-            signal_info,
-            battery_percentage: self.battery_percentage,
-            cpu_temperature: None,
-            codes: self.codes.iter().copied().collect(),
-            last_update: self.last_update,
-            last_punch: self.last_punch,
-        }
-    }
-}
 
 /// Tracks the statuses, connection states, and data collections of the whole node fleet.
 ///
@@ -349,12 +252,8 @@ impl FleetState {
         recv_mac_address: MacAddress,
     ) -> crate::Result<Option<(MeshtasticLog, ServiceEnvelope)>> {
         let recv_position = self.get_position_name(recv_mac_address);
-        let service_envelope = ServiceEnvelope::decode(payload)?;
-        let meshtastic_log = if let Some(packet) = service_envelope.packet.clone() {
-            MeshtasticLog::from_mesh_packet(packet, now, &self.dns, recv_position)?
-        } else {
-            None
-        };
+        let (meshtastic_log, service_envelope) =
+            meshtastic::decode_status_envelope(payload, now, &self.dns, recv_position)?;
         self.msh_status_update(&meshtastic_log, now);
         Ok(meshtastic_log.map(|log| (log, service_envelope)))
     }
@@ -369,20 +268,7 @@ impl FleetState {
             trace!("Ignored meshtastic proto");
             return;
         };
-        let status = self.msh_node_status(&log_message.host_info);
-        match log_message.metrics {
-            MshMetrics::Battery { percent, .. } => {
-                status.update_battery(percent as u8, now);
-            }
-            MshMetrics::Position(position) => status.position = Some(position),
-            // TODO: handle temperature
-            _ => {}
-        }
-        if let Some(rssi_snr) = log_message.rssi_snr.as_ref() {
-            status.update_rssi_snr(rssi_snr.clone(), now);
-        } else {
-            status.clear_rssi_snr(now);
-        }
+        self.msh_node_status(&log_message.host_info).apply_log(log_message, now);
     }
 
     /// Processes a serial module message from Meshtastic wrapped in a `ServiceEnvelope`.
@@ -391,9 +277,7 @@ impl FleetState {
         payload: &[u8],
         now: DateTime<FixedOffset>,
     ) -> crate::Result<(Vec<SiPunchLog>, ServiceEnvelope)> {
-        let service_envelope = ServiceEnvelope::decode(payload)?;
-        let packet =
-            service_envelope.packet.clone().ok_or(yaroc_common::error::Error::ValueError)?;
+        let (packet, service_envelope) = meshtastic::decode_serial_envelope(payload)?;
         let punches = self.msh_serial_mesh_packet(packet, now)?;
         Ok((punches, service_envelope))
     }
@@ -409,15 +293,7 @@ impl FleetState {
         let punches = punches_from_mesh_packet(packet, now, &self.dns)?;
 
         let host_info = self.resolve(mac_address);
-        let status = self.msh_node_status(&host_info);
-        for punch_log in &punches {
-            status.punch(&punch_log.punch);
-        }
-        if let Some(rssi_snr) = rssi_snr {
-            status.update_rssi_snr(rssi_snr, now);
-        } else {
-            status.clear_rssi_snr(now);
-        }
+        self.msh_node_status(&host_info).apply_punches(&punches, rssi_snr, now);
         Ok(punches)
     }
 
@@ -916,15 +792,14 @@ mod test_punch {
 mod test_meshtastic {
     use super::*;
 
-    use std::assert_matches;
-
-    use meshtastic::Message;
-    use meshtastic::protobufs::mesh_packet::PayloadVariant;
-    use meshtastic::protobufs::telemetry::Variant;
-    use meshtastic::protobufs::{Data, DeviceMetrics, PortNum, Telemetry};
+    use ::meshtastic::Message;
+    use ::meshtastic::protobufs::mesh_packet::PayloadVariant;
+    use ::meshtastic::protobufs::telemetry::Variant;
+    use ::meshtastic::protobufs::{Data, DeviceMetrics, PortNum, Telemetry};
 
     use crate::meshtastic::RssiSnr;
     use crate::test_utils::decoded_service_envelope;
+    use yaroc_common::punch::SiPunch;
     use yaroc_common::status::SignalStrength;
 
     #[tokio::test]
@@ -1048,36 +923,6 @@ mod test_meshtastic {
         assert_eq!(node_infos.len(), 1);
     }
 
-    #[tokio::test]
-    async fn test_meshtastic_disconnect() {
-        let mut state = FleetState::default();
-        let host_info = HostInfo::new("msh_node", MacAddress::default());
-        let status = state.msh_node_status(&host_info);
-
-        status.update_rssi_snr(RssiSnr::new(-90, 4.0, 0).unwrap(), Local::now().into());
-
-        let node_info = status.serialize();
-        assert_matches!(node_info.signal_info, SignalInfo::Meshtastic(_));
-        assert!(node_info.last_update.is_some());
-
-        let last_update = node_info.last_update;
-        // Disconnect clears previous RssiSnr and leaves last_update unchanged
-        status.disconnect();
-        let node_info_disconnected = status.serialize();
-        assert_eq!(node_info_disconnected.signal_info, SignalInfo::Disconnected);
-        assert_eq!(node_info_disconnected.last_update, last_update);
-
-        // Punch without RssiSnr reconnects as OverWire without resurrecting stale RssiSnr
-        let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03+01:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, time, 2);
-        status.punch(&punch);
-        let node_info_reconnected = status.serialize();
-        assert_eq!(
-            node_info_reconnected.signal_info,
-            SignalInfo::MeshtasticOverWire
-        );
-    }
-
     #[tokio::test(start_paused = true)]
     async fn test_meshtastic_timeout() {
         let mut state = FleetState {
@@ -1104,28 +949,5 @@ mod test_meshtastic {
 
         assert_eq!(node_infos.len(), 1);
         assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
-    }
-
-    #[test]
-    fn test_meshtastic_punch_monotonicity() {
-        let mut status = MeshtasticNodeStatus::new("test".to_string());
-        let t1 = DateTime::parse_from_rfc3339("2024-01-01T12:00:00+00:00").unwrap();
-        let t2 = DateTime::parse_from_rfc3339("2024-01-01T12:05:00+00:00").unwrap();
-        let t0 = DateTime::parse_from_rfc3339("2024-01-01T11:55:00+00:00").unwrap();
-
-        let punch1 = SiPunch::new_send_last_record(1715004, 47, t1, 2);
-        let punch2 = SiPunch::new_send_last_record(1715004, 47, t2, 2);
-        let punch0 = SiPunch::new_send_last_record(1715004, 47, t0, 2);
-
-        status.punch(&punch1);
-        assert_eq!(status.serialize().last_punch, Some(t1));
-
-        // Older punch should not move last_punch backwards
-        status.punch(&punch0);
-        assert_eq!(status.serialize().last_punch, Some(t1));
-
-        // Newer punch moves last_punch forward
-        status.punch(&punch2);
-        assert_eq!(status.serialize().last_punch, Some(t2));
     }
 }
