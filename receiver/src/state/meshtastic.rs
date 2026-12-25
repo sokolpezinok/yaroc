@@ -264,7 +264,10 @@ mod tests {
         };
         status.apply_log(&pos_log, now);
         assert!(status.position.is_some());
-        assert_eq!(status.serialize().signal_info, SignalInfo::MeshtasticOverWire);
+        assert_eq!(
+            status.serialize().signal_info,
+            SignalInfo::MeshtasticOverWire
+        );
     }
 
     #[test]
@@ -287,6 +290,9 @@ mod tests {
         };
         let payload = envelope.encode_to_vec();
         let err = decode_serial_envelope(&payload).unwrap_err();
-        assert_matches!(err, Error::CommonError(yaroc_common::error::Error::ValueError));
+        assert_matches!(
+            err,
+            Error::CommonError(yaroc_common::error::Error::ValueError)
+        );
     }
 }

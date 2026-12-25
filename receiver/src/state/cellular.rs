@@ -251,21 +251,22 @@ mod tests {
 
     #[test]
     fn test_cellular_apply_log_mch_filters_non_finite_temp() {
+        use crate::logs::MiniCallHomeLog;
+        use yaroc_common::status::MiniCallHome as StatusMiniCallHome;
+
         let host = HostInfo::new("spe01", MacAddress::default());
         let now = DateTime::parse_from_rfc3339("2026-06-19T10:00:00+01:00").unwrap();
         let mut status = CellularNodeStatus::new(host.clone());
 
-        for temp in [47.0_f32, f32::NAN, f32::INFINITY] {
-            let proto = Status {
-                msg: Some(Msg::MiniCallHome(MiniCallHome {
-                    cpu_temperature: temp,
+        for temp in [47.0_f32, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let log = CellularLogMessage::MCH(MiniCallHomeLog {
+                mini_call_home: StatusMiniCallHome {
+                    cpu_temperature: Some(temp),
                     ..Default::default()
-                })),
-                ..Default::default()
-            };
-            let mut buf = vec![0u8; proto.encoded_len()];
-            proto.encode(&mut buf.as_mut_slice()).unwrap();
-            let log = decode_status(&buf, host.clone(), now).unwrap();
+                },
+                host_info: host.clone(),
+                latency: chrono::Duration::zero(),
+            });
             assert!(!status.apply_log(&log, now));
         }
 

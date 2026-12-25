@@ -1,7 +1,7 @@
+use ::meshtastic::protobufs::{MeshPacket, ServiceEnvelope};
 use chrono::DateTime;
 use chrono::prelude::*;
 use log::{debug, info, trace};
-use ::meshtastic::protobufs::{MeshPacket, ServiceEnvelope};
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -497,11 +497,13 @@ mod tests {
         );
         // Consume the initial new-node notification
         state.publish_node_infos().await;
+        assert!(state.timeouts.has_pending(&MacAddress::default()));
 
         let mut buffer = vec![0u8; status.encoded_len()];
         status.encode(&mut buffer.as_mut_slice()).unwrap();
         let log_message = state.status_update(&buffer, MacAddress::default(), now).unwrap();
         std::assert_matches!(log_message, CellularLogMessage::Disconnected { .. });
+        assert!(!state.timeouts.has_pending(&MacAddress::default()));
 
         // Disconnect should trigger publish_node_infos immediately without waiting 60s
         let node_infos = tokio::time::timeout(Duration::from_secs(1), state.publish_node_infos())
@@ -736,6 +738,7 @@ mod tests {
             );
         }
     }
+
     #[tokio::test]
     async fn test_meshtastic_serial() {
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03+01:00").unwrap();
@@ -922,7 +925,12 @@ mod tests {
             packet: None,
             ..Default::default()
         };
-        assert!(state.process_mesh_packet(empty_envelope, MacAddress::default(), now).unwrap().is_none());
+        assert!(
+            state
+                .process_mesh_packet(empty_envelope, MacAddress::default(), now)
+                .unwrap()
+                .is_none()
+        );
 
         let encrypted_envelope = ServiceEnvelope {
             packet: Some(MeshPacket {

@@ -84,9 +84,18 @@ mod tests {
 
     #[test]
     fn test_signal_info_strength() {
-        assert_eq!(SignalInfo::Disconnected.signal_strength(), SignalStrength::Disconnected);
-        assert_eq!(SignalInfo::Connected.signal_strength(), SignalStrength::Weak);
-        assert_eq!(SignalInfo::MeshtasticOverWire.signal_strength(), SignalStrength::Excellent);
+        assert_eq!(
+            SignalInfo::Disconnected.signal_strength(),
+            SignalStrength::Disconnected
+        );
+        assert_eq!(
+            SignalInfo::Connected.signal_strength(),
+            SignalStrength::Weak
+        );
+        assert_eq!(
+            SignalInfo::MeshtasticOverWire.signal_strength(),
+            SignalStrength::Excellent
+        );
 
         let cell = CellSignalInfo {
             network_type: CellNetworkType::Lte,
@@ -94,7 +103,10 @@ mod tests {
             snr_cb: 140,
             cellid: None,
         };
-        assert_eq!(SignalInfo::Cell(cell).signal_strength(), SignalStrength::Excellent);
+        assert_eq!(
+            SignalInfo::Cell(cell).signal_strength(),
+            SignalStrength::Excellent
+        );
 
         let rssi_snr = RssiSnr::new(-90, 4.0, 0).unwrap();
         assert_eq!(
