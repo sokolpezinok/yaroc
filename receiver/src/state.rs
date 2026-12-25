@@ -27,8 +27,10 @@ use yaroc_common::status::{CellSignalInfo, SignalStrength, voltage_to_percent};
 /// Connection type and signal details of a fleet node.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SignalInfo {
-    /// The connection state or signal strength is unknown.
-    Unknown,
+    /// The node is disconnected or has timed out.
+    Disconnected,
+    /// Connected without cellular signal metrics (e.g., Wi-Fi/Ethernet or before status telemetry).
+    Connected,
     /// Connected via cellular network.
     Cell(CellSignalInfo),
     /// Connected via Meshtastic network.
@@ -44,7 +46,8 @@ impl SignalInfo {
             SignalInfo::Cell(cell_signal_info) => cell_signal_info.signal_strength(),
             SignalInfo::Meshtastic(rssi_snr) => rssi_snr.signal_strength(),
             SignalInfo::MeshtasticOverWire => SignalStrength::Excellent,
-            SignalInfo::Unknown => SignalStrength::Disconnected,
+            SignalInfo::Connected => SignalStrength::Weak,
+            SignalInfo::Disconnected => SignalStrength::Disconnected,
         }
     }
 }
@@ -68,13 +71,25 @@ pub struct NodeInfo {
     pub last_punch: Option<DateTime<FixedOffset>>,
 }
 
+/// Connection and cellular signal state of a cellular node.
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+enum CellularState {
+    /// The node is disconnected or has timed out.
+    #[default]
+    Disconnected,
+    /// Connected without cellular signal metrics.
+    Connected,
+    /// Connected with cellular signal metrics.
+    Cell(CellSignalInfo),
+}
+
 /// Tracks the diagnostic status and accumulated station codes of a cellular node.
 #[derive(Default, Clone)]
 pub struct CellularNodeStatus {
     /// Information about the host device (MAC, name).
     host_info: HostInfo,
-    /// Detailed cellular signal information, or `None` if disconnected.
-    state: Option<CellSignalInfo>,
+    /// Connection and cellular signal state of the node.
+    state: CellularState,
     /// Current battery level of the node in percent.
     battery_percentage: Option<u8>,
     /// Last reported CPU temperature in degrees Celsius.
@@ -94,13 +109,19 @@ impl CellularNodeStatus {
     pub fn new(host_info: HostInfo) -> Self {
         Self {
             host_info,
+            state: CellularState::Connected,
             ..Self::default()
         }
     }
 
+    /// Returns whether the node is currently considered connected.
+    pub fn is_connected(&self) -> bool {
+        !matches!(self.state, CellularState::Disconnected)
+    }
+
     /// Simulates or updates a disconnection event by clearing signal state.
     pub fn disconnect(&mut self, now: DateTime<FixedOffset>) {
-        self.state = None;
+        self.state = CellularState::Disconnected;
         self.last_update = Some(now);
         self.timeout_key = None;
     }
@@ -117,12 +138,18 @@ impl CellularNodeStatus {
         signal_info: Option<CellSignalInfo>,
         now: DateTime<FixedOffset>,
     ) {
-        self.state = signal_info;
+        self.state = match signal_info {
+            Some(signal_info) => CellularState::Cell(signal_info),
+            None => CellularState::Connected,
+        };
         self.last_update = Some(now);
     }
 
     /// Updates punch-related metrics, storing the punch time and recording the code.
     pub fn punch(&mut self, punch: &SiPunch) {
+        if !self.is_connected() {
+            self.state = CellularState::Connected;
+        }
         self.last_punch = self.last_punch.max(Some(punch.time));
         self.codes.insert(punch.code);
     }
@@ -130,8 +157,9 @@ impl CellularNodeStatus {
     /// Converts the cellular node status into a standard, serializable [`NodeInfo`].
     pub fn serialize(&self) -> NodeInfo {
         let signal_info = match self.state {
-            Some(signal_info) => SignalInfo::Cell(signal_info),
-            None => SignalInfo::Unknown,
+            CellularState::Disconnected => SignalInfo::Disconnected,
+            CellularState::Connected => SignalInfo::Connected,
+            CellularState::Cell(signal_info) => SignalInfo::Cell(signal_info),
         };
 
         NodeInfo {
@@ -148,8 +176,9 @@ impl CellularNodeStatus {
     /// Returns the signal strength of the cellular connection.
     pub fn signal_strength(&self) -> SignalStrength {
         match self.state {
-            Some(cell_signal_info) => cell_signal_info.signal_strength(),
-            None => SignalStrength::Disconnected,
+            CellularState::Disconnected => SignalStrength::Disconnected,
+            CellularState::Connected => SignalStrength::Weak,
+            CellularState::Cell(cell_signal_info) => cell_signal_info.signal_strength(),
         }
     }
 }
@@ -227,7 +256,7 @@ impl MeshtasticNodeStatus {
                 None => SignalInfo::MeshtasticOverWire,
             }
         } else {
-            SignalInfo::Unknown
+            SignalInfo::Disconnected
         };
         NodeInfo {
             name: self.name.clone(),
@@ -425,6 +454,7 @@ impl FleetState {
             CellularLogMessage::from_proto(status_proto, self.resolve(mac_address), now)?;
 
         let mut notify = false;
+        let mut disconnected_timeout_key = None;
         let status = self.cellular_node_status(mac_address);
         match &log_message {
             CellularLogMessage::MCH(mch_log) => {
@@ -438,10 +468,18 @@ impl FleetState {
                 }
             }
             CellularLogMessage::Disconnected { .. } => {
+                disconnected_timeout_key = status.timeout_key.take();
                 status.disconnect(now);
                 notify = true;
             }
-            CellularLogMessage::DeviceEvent { .. } => {}
+            CellularLogMessage::DeviceEvent { .. } => {
+                if !status.is_connected() {
+                    status.state = CellularState::Connected;
+                }
+            }
+        }
+        if let Some(key) = disconnected_timeout_key {
+            self.timeouts.remove(&key);
         }
         if notify {
             self.node_infos_notify.notify_one();
@@ -609,7 +647,7 @@ impl FleetState {
         match expired {
             MacAddress::Full(mac_address) => {
                 if let Some(status) = self.cellular_statuses.get_mut(&MacAddress::Full(mac_address))
-                    && status.state.is_some()
+                    && status.is_connected()
                 {
                     status.disconnect(Local::now().into());
                     info!("Cellular node {} timed out", status.host_info.name);
@@ -831,7 +869,7 @@ mod test_punch {
         );
         // Pretend we were connected first
         let status_node = state.cellular_node_status(MacAddress::default());
-        status_node.state = Some(yaroc_common::status::CellSignalInfo {
+        status_node.state = CellularState::Cell(yaroc_common::status::CellSignalInfo {
             network_type: yaroc_common::status::CellNetworkType::Lte,
             rsrp_dbm: -90,
             snr_cb: 110,
@@ -852,7 +890,7 @@ mod test_punch {
             .await
             .expect("publish_node_infos should trigger immediately on cellular disconnect");
         assert_eq!(node_infos.len(), 1);
-        assert_eq!(node_infos[0].signal_info, SignalInfo::Unknown);
+        assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
     }
 
     #[tokio::test(start_paused = true)]
@@ -903,7 +941,7 @@ mod test_punch {
             .await
             .expect("publish_node_infos should trigger on cellular timeout");
         assert_eq!(node_infos.len(), 1);
-        assert_eq!(node_infos[0].signal_info, SignalInfo::Unknown);
+        assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
         assert!(state.cellular_statuses[&mac].timeout_key.is_none());
 
         // Reconnecting after timeout should re-arm the timeout
@@ -916,21 +954,23 @@ mod test_punch {
             .await
             .expect("publish_node_infos should trigger again after reconnect timeout");
         assert_eq!(node_infos.len(), 1);
-        assert_eq!(node_infos[0].signal_info, SignalInfo::Unknown);
+        assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn test_cellular_status_without_signal_info() {
-        let mut state = FleetState::new(
-            vec![("spe01".to_owned(), MacAddress::default())],
-            Duration::from_secs(1),
-            Duration::from_secs(600),
-        );
+        let mac = MacAddress::default();
+        let mut state = FleetState {
+            dns: HashMap::from([(mac, "spe01".to_owned())]),
+            node_infos_interval: Duration::from_secs(600),
+            cellular_timeout: Duration::from_secs(120),
+            ..Default::default()
+        };
         let tz = FixedOffset::east_opt(3600).unwrap();
         let t1 = DateTime::parse_from_rfc3339("2026-06-19T10:00:00+01:00").unwrap();
         let t2 = DateTime::parse_from_rfc3339("2026-06-19T10:01:00+01:00").unwrap();
 
-        // Non-cellular / unattached MiniCallHome sets last_update even without signal_info
+        // Non-cellular / unattached MiniCallHome marks node connected without signal info
         let status_no_sig = Status {
             msg: Some(Msg::MiniCallHome(MiniCallHome {
                 cpu_temperature: 44.5,
@@ -940,26 +980,53 @@ mod test_punch {
         };
         let mut buf = vec![0u8; status_no_sig.encoded_len()];
         status_no_sig.encode(&mut buf.as_mut_slice()).unwrap();
-        state.status_update(&buf, MacAddress::default(), t1).unwrap();
+        state.status_update(&buf, mac, t1).unwrap();
 
-        let node_infos = state.node_infos();
+        // Consume the initial new-node notification
+        let node_infos = state.publish_node_infos().await;
         assert_eq!(node_infos[0].last_update, Some(t1));
-        assert_eq!(node_infos[0].signal_info, SignalInfo::Unknown);
+        assert_eq!(node_infos[0].signal_info, SignalInfo::Connected);
+        assert_eq!(
+            node_infos[0].signal_info.signal_strength(),
+            SignalStrength::Weak
+        );
 
-        // If previously connected, a subsequent signal-less MiniCallHome clears stale signal_info
-        state.cellular_node_status(MacAddress::default()).state =
-            Some(yaroc_common::status::CellSignalInfo {
+        // If previously on cellular, a subsequent signal-less MiniCallHome clears stale cell info
+        // while keeping the node connected
+        state.cellular_node_status(mac).state =
+            CellularState::Cell(yaroc_common::status::CellSignalInfo {
                 network_type: yaroc_common::status::CellNetworkType::LteM,
                 rsrp_dbm: -85,
                 snr_cb: 100,
                 cellid: None,
             });
         let now = t2.with_timezone(&tz);
-        state.status_update(&buf, MacAddress::default(), now).unwrap();
+        state.status_update(&buf, mac, now).unwrap();
 
         let node_infos = state.node_infos();
         assert_eq!(node_infos[0].last_update, Some(now));
-        assert_eq!(node_infos[0].signal_info, SignalInfo::Unknown);
+        assert_eq!(node_infos[0].signal_info, SignalInfo::Connected);
+
+        // A signal-less connected node still times out to Disconnected
+        tokio::time::advance(Duration::from_secs(121)).await;
+        let node_infos = tokio::time::timeout(Duration::from_secs(1), state.publish_node_infos())
+            .await
+            .expect("publish_node_infos should trigger on timeout for signal-less node");
+        assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
+
+        // Receiving a punch reconnects the node as Connected even without a MiniCallHome
+        let punch = SiPunch::new_send_last_record(1715004, 47, t2, 2).raw;
+        let punches_slice: &[&[u8]] = &[&punch];
+        let punches = Punches {
+            punches: Repeated::from_slice(punches_slice),
+            ..Default::default()
+        };
+        let mut punch_buf = vec![0u8; punches.encoded_len()];
+        punches.encode(&mut punch_buf.as_mut_slice()).unwrap();
+        state.punches(&punch_buf, mac, now).unwrap();
+
+        let node_infos = state.node_infos();
+        assert_eq!(node_infos[0].signal_info, SignalInfo::Connected);
     }
 
     #[test]
@@ -1218,16 +1285,26 @@ mod test_meshtastic {
 
     #[test]
     fn test_cellular_node_signal_strength() {
+        let now = Local::now().into();
         let mut status = CellularNodeStatus::default();
         assert_eq!(status.signal_strength(), SignalStrength::Disconnected);
 
-        status.state = Some(CellSignalInfo {
-            network_type: CellNetworkType::Lte,
-            rsrp_dbm: -90,
-            snr_cb: 140,
-            cellid: None,
-        });
+        status.mqtt_connect_update(None, now);
+        assert_eq!(status.signal_strength(), SignalStrength::Weak);
+
+        status.mqtt_connect_update(
+            Some(CellSignalInfo {
+                network_type: CellNetworkType::Lte,
+                rsrp_dbm: -90,
+                snr_cb: 140,
+                cellid: None,
+            }),
+            now,
+        );
         assert_eq!(status.signal_strength(), SignalStrength::Excellent);
+
+        status.disconnect(now);
+        assert_eq!(status.signal_strength(), SignalStrength::Disconnected);
     }
 
     #[tokio::test]
@@ -1246,7 +1323,7 @@ mod test_meshtastic {
         // Disconnect and ensure connected is false and last_update does not change
         status.disconnect();
         let node_info_disconnected = status.serialize();
-        assert_eq!(node_info_disconnected.signal_info, SignalInfo::Unknown);
+        assert_eq!(node_info_disconnected.signal_info, SignalInfo::Disconnected);
         assert_eq!(node_info_disconnected.last_update, last_update);
 
         // Ensure punch reconnects the node
@@ -1285,7 +1362,7 @@ mod test_meshtastic {
         let node_infos = state.publish_node_infos().await;
 
         assert_eq!(node_infos.len(), 1);
-        assert_eq!(node_infos[0].signal_info, SignalInfo::Unknown);
+        assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
     }
 
     #[test]

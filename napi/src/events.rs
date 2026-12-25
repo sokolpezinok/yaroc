@@ -271,7 +271,7 @@ mod tests {
             },
             NodeInfoRs {
                 name: "disc01".to_string(),
-                signal_info: SignalInfo::Unknown,
+                signal_info: SignalInfo::Disconnected,
                 battery_percentage: None,
                 cpu_temperature: None,
                 codes: vec![],
@@ -591,7 +591,7 @@ mod tests {
             last_punch: None,
         };
         let disconnected_node = || NodeInfoRs {
-            signal_info: SignalInfo::Unknown,
+            signal_info: SignalInfo::Disconnected,
             ..connected_node()
         };
 
@@ -692,7 +692,7 @@ mod tests {
 
         let disconnected_node = || NodeInfoRs {
             name: "spe01".to_string(),
-            signal_info: SignalInfo::Unknown,
+            signal_info: SignalInfo::Disconnected,
             battery_percentage: None,
             cpu_temperature: None,
             codes: vec![],
@@ -814,7 +814,7 @@ mod tests {
 
         let disc_node = |name: &str| NodeInfoRs {
             name: name.to_string(),
-            signal_info: SignalInfo::Unknown,
+            signal_info: SignalInfo::Disconnected,
             battery_percentage: None,
             cpu_temperature: None,
             codes: vec![],

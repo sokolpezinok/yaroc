@@ -68,7 +68,9 @@ impl NetworkType {
         match signal_info {
             SignalInfo::Cell(cell) => Self::from_cell(cell.network_type),
             SignalInfo::Meshtastic(_) => Some(Self::LoRa),
-            SignalInfo::MeshtasticOverWire | SignalInfo::Unknown => None,
+            SignalInfo::MeshtasticOverWire | SignalInfo::Connected | SignalInfo::Disconnected => {
+                None
+            }
         }
     }
 }
@@ -173,7 +175,11 @@ mod tests {
             NetworkType::from_signal_info(&SignalInfo::MeshtasticOverWire),
             None
         );
-        assert_eq!(NetworkType::from_signal_info(&SignalInfo::Unknown), None);
+        assert_eq!(NetworkType::from_signal_info(&SignalInfo::Connected), None);
+        assert_eq!(
+            NetworkType::from_signal_info(&SignalInfo::Disconnected),
+            None
+        );
         for (rs_type, expected_str) in [
             (CellNetworkTypeRs::NbIotEcl0, "NbIotEcl0"),
             (CellNetworkTypeRs::NbIotEcl1, "NbIotEcl1"),
