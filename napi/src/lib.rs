@@ -551,6 +551,7 @@ fn parse_timezone(tz: &str) -> std::result::Result<FixedOffset, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use yaroc_common::status::{CellSignalInfo, MiniCallHome};
     use yaroc_receiver::logs::{MiniCallHomeLog, SiPunchLog as SiPunchLogRs};
     use yaroc_receiver::state::NodeInfo as NodeInfoRs;
@@ -883,8 +884,8 @@ mod tests {
         buf
     }
 
-    #[test]
-    fn test_process_event_updates_cache_incrementally_and_on_disconnect() {
+    #[tokio::test]
+    async fn test_process_event_updates_cache_incrementally_and_on_disconnect() {
         use chrono::Local;
         use yaroc_receiver::mqtt::Message as MqttMessage;
         use yaroc_receiver::state::FleetState;
@@ -983,8 +984,8 @@ mod tests {
         assert_eq!(node.cpu_temperature, Some(50.5));
     }
 
-    #[test]
-    fn test_process_event_distinguishes_duplicate_node_names_by_mac() {
+    #[tokio::test]
+    async fn test_process_event_distinguishes_duplicate_node_names_by_mac() {
         use chrono::Local;
         use yaroc_receiver::mqtt::Message as MqttMessage;
         use yaroc_receiver::state::FleetState;

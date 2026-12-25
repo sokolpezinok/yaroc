@@ -25,3 +25,4 @@ napi-build = "2.3"
 [dev-dependencies]
 femtopb = { workspace = true }
 meshtastic = { workspace = true }
+tokio = { workspace = true }

@@ -3397,6 +3397,7 @@ dependencies = [
  "napi-derive",
  "serde",
  "serde_json",
+ "tokio",
  "tokio-util",
  "yaroc-common",
  "yaroc-receiver",

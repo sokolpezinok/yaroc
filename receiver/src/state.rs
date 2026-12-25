@@ -85,6 +85,8 @@ pub struct CellularNodeStatus {
     last_update: Option<DateTime<FixedOffset>>,
     /// Timestamp of the last recorded punch.
     last_punch: Option<DateTime<FixedOffset>>,
+    /// Internal tracking key for handling network timeouts.
+    pub timeout_key: Option<Key>,
 }
 
 impl CellularNodeStatus {
@@ -100,6 +102,7 @@ impl CellularNodeStatus {
     pub fn disconnect(&mut self, now: DateTime<FixedOffset>) {
         self.state = None;
         self.last_update = Some(now);
+        self.timeout_key = None;
     }
 
     /// Translates raw battery voltage into a percentage and stores it.
@@ -180,7 +183,6 @@ impl MeshtasticNodeStatus {
         Self {
             name,
             connected: true,
-            timeout_key: None,
             ..Default::default()
         }
     }
@@ -188,6 +190,7 @@ impl MeshtasticNodeStatus {
     /// Marks the node as disconnected.
     pub fn disconnect(&mut self) {
         self.connected = false;
+        self.timeout_key = None;
     }
 
     /// Updates the node's battery percentage and updates the last status timestamp.
@@ -273,10 +276,12 @@ pub struct FleetState {
     cellular_statuses: HashMap<MacAddress, CellularNodeStatus>,
     /// State of all Meshtastic nodes.
     meshtastic_statuses: HashMap<MacAddress, MeshtasticNodeStatus>,
-    /// Tracks timeouts of Meshtastic nodes to detect offline status.
-    meshtastic_timeouts: DelayQueue<MacAddress>,
+    /// Tracks timeouts of nodes to detect disconnects.
+    timeouts: DelayQueue<MacAddress>,
     /// The minimum interval between node info broadcasts.
     node_infos_interval: Duration,
+    /// The duration since the last activity before a cellular node is considered offline.
+    cellular_timeout: Duration,
     /// The duration since the last activity before a Meshtastic node is considered offline.
     meshtastic_timeout: Duration,
     /// Timestamp when the node information list was last generated/sent.
@@ -295,9 +300,10 @@ impl Default for FleetState {
             dns: HashMap::new(),
             cellular_statuses: HashMap::new(),
             meshtastic_statuses: HashMap::new(),
-            meshtastic_timeouts: DelayQueue::new(),
+            timeouts: DelayQueue::new(),
             node_infos_interval: Duration::from_secs(60),
             meshtastic_timeout: Duration::from_secs(600),
+            cellular_timeout: Duration::from_secs(120),
             last_node_info_push: Instant::now(),
             node_infos_notify: Notify::new(),
             timezone: None,
@@ -476,23 +482,6 @@ impl FleetState {
         Ok(result)
     }
 
-    /// Retrieves or creates a status tracker for a given Meshtastic host, resetting its timeout.
-    fn msh_node_status(&mut self, host_info: &HostInfo) -> &mut MeshtasticNodeStatus {
-        let mac_addr = host_info.mac_address;
-        let status = self.meshtastic_statuses.entry(mac_addr).or_insert_with(|| {
-            info!("New Meshtastic node discovered: {}", host_info.name);
-            self.node_infos_notify.notify_one();
-            MeshtasticNodeStatus::new(host_info.name.clone())
-        });
-        if let Some(key) = &status.timeout_key {
-            self.meshtastic_timeouts.reset(key, self.meshtastic_timeout);
-        } else {
-            let key = self.meshtastic_timeouts.insert(mac_addr, self.meshtastic_timeout);
-            status.timeout_key = Some(key);
-        }
-        status
-    }
-
     /// Resolves a given MAC address into a full [`HostInfo`] structure containing its name.
     fn resolve(&self, mac_address: MacAddress) -> HostInfo {
         let name = self.dns.get(&mac_address).map_or("Unknown", String::as_str);
@@ -611,19 +600,36 @@ impl FleetState {
         res
     }
 
+    /// Expire a node given by its MAC address
+    fn expire_node(&mut self, expired: MacAddress) {
+        match expired {
+            MacAddress::Full(mac_address) => {
+                if let Some(status) = self.cellular_statuses.get_mut(&MacAddress::Full(mac_address))
+                    && status.state.is_some()
+                {
+                    status.disconnect(Local::now().into());
+                    info!("Cellular node {} timed out", status.host_info.name);
+                }
+            }
+            MacAddress::Meshtastic(mac_address) => {
+                if let Some(status) =
+                    self.meshtastic_statuses.get_mut(&MacAddress::Meshtastic(mac_address))
+                {
+                    status.disconnect();
+                    info!("Meshtastic node {} timed out", status.name);
+                }
+            }
+        }
+    }
+
     /// Async loop selection that publishes node info reports when the interval expires,
     /// a new node joins, a cellular node disconnects, or a Meshtastic node times out.
     pub async fn publish_node_infos(&mut self) -> Vec<NodeInfo> {
         let next_node_infos = self.last_node_info_push + self.node_infos_interval;
         tokio::select! {
             biased;
-            Some(expired) = self.meshtastic_timeouts.next(), if !self.meshtastic_timeouts.is_empty() => {
-                let mac = expired.into_inner();
-                if let Some(status) = self.meshtastic_statuses.get_mut(&mac) {
-                    status.disconnect();
-                    status.timeout_key = None;
-                    info!("Meshtastic node {} timed out", status.name);
-                }
+            Some(expired) = self.timeouts.next(), if !self.timeouts.is_empty() => {
+                Self::expire_node(self, expired.into_inner())
             }
             _ = tokio::time::sleep_until(next_node_infos) => {}
             _ = self.node_infos_notify.notified() => {}
@@ -641,14 +647,38 @@ impl FleetState {
             .map(|position| PositionName::new(position, &status.name))
     }
 
+    /// Retrieves or creates a status tracker for a given Meshtastic host, resetting its timeout.
+    fn msh_node_status(&mut self, host_info: &HostInfo) -> &mut MeshtasticNodeStatus {
+        let mac_addr = host_info.mac_address;
+        let status = self.meshtastic_statuses.entry(mac_addr).or_insert_with(|| {
+            info!("New Meshtastic node discovered: {}", host_info.name);
+            self.node_infos_notify.notify_one();
+            MeshtasticNodeStatus::new(host_info.name.clone())
+        });
+        if let Some(key) = &status.timeout_key {
+            self.timeouts.reset(key, self.meshtastic_timeout);
+        } else {
+            let key = self.timeouts.insert(mac_addr, self.meshtastic_timeout);
+            status.timeout_key = Some(key);
+        }
+        status
+    }
+
     /// Retrieves or inserts a cellular status tracker for the given MAC address.
     fn cellular_node_status(&mut self, mac_addr: MacAddress) -> &mut CellularNodeStatus {
         let host_info = self.resolve(mac_addr);
-        self.cellular_statuses.entry(mac_addr).or_insert_with(|| {
+        let status = self.cellular_statuses.entry(mac_addr).or_insert_with(|| {
             info!("New cellular node discovered: {}", host_info.name);
             self.node_infos_notify.notify_one();
             CellularNodeStatus::new(host_info)
-        })
+        });
+        if let Some(key) = &status.timeout_key {
+            self.timeouts.reset(key, self.cellular_timeout);
+        } else {
+            let key = self.timeouts.insert(mac_addr, self.cellular_timeout);
+            status.timeout_key = Some(key);
+        }
+        status
     }
 }
 
@@ -663,8 +693,8 @@ mod test_punch {
     use chrono::Local;
     use femtopb::{EnumValue, Repeated};
 
-    #[test]
-    fn test_wrong_punch() {
+    #[tokio::test]
+    async fn test_wrong_punch() {
         let punches_slice: &[&[u8]] = &[b"\x12\x43\xa7"];
         let punches = Punches {
             punches: Repeated::from_slice(punches_slice),
@@ -680,8 +710,8 @@ mod test_punch {
         assert_eq!(punches.len(), 0);
     }
 
-    #[test]
-    fn test_punch() {
+    #[tokio::test]
+    async fn test_punch() {
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.793+01:00").unwrap();
         let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
         let punches_slice: &[&[u8]] = &[&punch];
@@ -700,8 +730,8 @@ mod test_punch {
         assert_eq!(punch_logs[0].punch.card, 1715004);
     }
 
-    #[test]
-    fn test_punch_different_timezone() {
+    #[tokio::test]
+    async fn test_punch_different_timezone() {
         // Punched at 11:24 Finnish time (UTC+3)
         let fin_tz = FixedOffset::east_opt(3 * 3600).unwrap();
         let punch_time = DateTime::parse_from_rfc3339("2026-06-19T11:24:00+03:00").unwrap();
@@ -731,8 +761,8 @@ mod test_punch {
         assert_eq!(parsed_punch.card, 1715004);
     }
 
-    #[test]
-    fn test_cellular_status() {
+    #[tokio::test]
+    async fn test_cellular_status() {
         let timestamp = Timestamp {
             millis_epoch: 1_706_523_131_124, // 2024-01-29T11:12:11.124+01:00
             ..Default::default()
@@ -820,8 +850,8 @@ mod test_punch {
         assert_eq!(node_infos[0].signal_info, SignalInfo::Unknown);
     }
 
-    #[test]
-    fn test_cellular_status_without_signal_info() {
+    #[tokio::test]
+    async fn test_cellular_status_without_signal_info() {
         let mut state = FleetState::new(
             vec![("spe01".to_owned(), MacAddress::default())],
             Duration::from_secs(1),
@@ -886,8 +916,8 @@ mod test_punch {
         assert_eq!(status.serialize().last_punch, Some(t2));
     }
 
-    #[test]
-    fn test_process_mqtt_message_timezone() {
+    #[tokio::test]
+    async fn test_process_mqtt_message_timezone() {
         let finland_tz = FixedOffset::east_opt(3 * 3600).unwrap();
         let mut state = FleetState::default().with_timezone(finland_tz);
 
@@ -948,8 +978,8 @@ mod test_punch {
         }
     }
 
-    #[test]
-    fn test_default_timezone_preserves_incoming_local_offset() {
+    #[tokio::test]
+    async fn test_default_timezone_preserves_incoming_local_offset() {
         let mut state = FleetState::default();
         let status = Status {
             msg: Some(Msg::MiniCallHome(MiniCallHome {
@@ -984,6 +1014,8 @@ mod test_punch {
 #[cfg(test)]
 mod test_meshtastic {
     use super::*;
+
+    use std::assert_matches;
 
     use meshtastic::Message;
     use meshtastic::protobufs::mesh_packet::PayloadVariant;
@@ -1138,7 +1170,7 @@ mod test_meshtastic {
         status.update_rssi_snr(RssiSnr::new(-90, 4.0, 0).unwrap(), Local::now().into());
 
         let node_info = status.serialize();
-        assert!(matches!(node_info.signal_info, SignalInfo::Meshtastic(_)));
+        assert_matches!(node_info.signal_info, SignalInfo::Meshtastic(_));
         assert!(node_info.last_update.is_some());
 
         let last_update = node_info.last_update;
@@ -1165,7 +1197,7 @@ mod test_meshtastic {
             meshtastic_timeout: Duration::from_secs(600),
             ..Default::default()
         };
-        let host_info = HostInfo::new("msh_node", MacAddress::default());
+        let host_info = HostInfo::new("msh_node", MacAddress::Meshtastic(0x1234));
 
         // This will insert the node and set the timeout key
         let status = state.msh_node_status(&host_info);

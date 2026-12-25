@@ -524,8 +524,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_message_handler_builder_default_timezone_preserves_local_offset() {
+    #[tokio::test]
+    async fn test_message_handler_builder_default_timezone_preserves_local_offset() {
         let mut handler = MessageHandlerBuilder::new().build();
 
         for rfc3339 in ["2026-01-15T12:00:00Z", "2026-07-15T12:00:00Z"] {
