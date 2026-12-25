@@ -1,3 +1,11 @@
+mod punch;
+mod status;
+
+pub use punch::{SiPunch, SiPunchLog};
+pub use status::{
+    CellularLogPayload, HostInfo, MeshtasticLogPayload, NetworkType, NodeInfo, SignalStrength,
+};
+
 use log::error;
 use napi::bindgen_prelude::*;
 use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
@@ -10,164 +18,10 @@ use tokio_util::sync::CancellationToken;
 use yaroc_receiver::logs::CellularLogMessage;
 
 use chrono::FixedOffset;
-use yaroc_common::punch::SiPunch as SiPunchRs;
-use yaroc_common::status::{
-    CellNetworkType as CellNetworkTypeRs, SignalStrength as SignalStrengthRs,
-};
 use yaroc_receiver::message_handler::{MessageHandler, MessageHandlerBuilder};
 use yaroc_receiver::mqtt::MqttConfig as MqttConfigRs;
-use yaroc_receiver::state::{Event as EventRs, SignalInfo};
+use yaroc_receiver::state::Event as EventRs;
 use yaroc_receiver::system_info::MacAddress;
-
-#[napi]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SignalStrength {
-    Disconnected = 0,
-    Weak = 1,
-    Fair = 2,
-    Good = 3,
-    Excellent = 4,
-}
-
-impl From<SignalStrengthRs> for SignalStrength {
-    fn from(value: SignalStrengthRs) -> Self {
-        match value {
-            SignalStrengthRs::Disconnected => Self::Disconnected,
-            SignalStrengthRs::Weak => Self::Weak,
-            SignalStrengthRs::Fair => Self::Fair,
-            SignalStrengthRs::Good => Self::Good,
-            SignalStrengthRs::Excellent => Self::Excellent,
-        }
-    }
-}
-
-impl Serialize for SignalStrength {
-    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        serializer.serialize_u8(*self as u8)
-    }
-}
-
-#[napi(string_enum)]
-#[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
-pub enum NetworkType {
-    NbIotEcl0,
-    NbIotEcl1,
-    NbIotEcl2,
-    LteM,
-    Umts,
-    Lte,
-    Nr5g,
-    LoRa,
-}
-
-impl NetworkType {
-    fn from_cell(value: CellNetworkTypeRs) -> Option<Self> {
-        match value {
-            CellNetworkTypeRs::Unknown => None,
-            CellNetworkTypeRs::NbIotEcl0 => Some(Self::NbIotEcl0),
-            CellNetworkTypeRs::NbIotEcl1 => Some(Self::NbIotEcl1),
-            CellNetworkTypeRs::NbIotEcl2 => Some(Self::NbIotEcl2),
-            CellNetworkTypeRs::LteM => Some(Self::LteM),
-            CellNetworkTypeRs::Umts => Some(Self::Umts),
-            CellNetworkTypeRs::Lte => Some(Self::Lte),
-            CellNetworkTypeRs::Nr5g => Some(Self::Nr5g),
-        }
-    }
-
-    fn from_signal_info(signal_info: &SignalInfo) -> Option<Self> {
-        match signal_info {
-            SignalInfo::Cell(cell) => Self::from_cell(cell.network_type),
-            SignalInfo::Meshtastic(_) => Some(Self::LoRa),
-            SignalInfo::MeshtasticOverWire | SignalInfo::Unknown => None,
-        }
-    }
-}
-
-#[napi(object)]
-#[derive(Serialize, Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct HostInfo {
-    pub name: String,
-    pub mac_address: String,
-}
-
-#[napi(object)]
-#[derive(Serialize, Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct SiPunch {
-    pub card: u32,
-    pub code: u32,
-    pub time: String,
-    pub mode: u32,
-}
-
-#[napi(object)]
-#[derive(Serialize, Deserialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct SiPunchLog {
-    pub punch: SiPunch,
-    pub latency_ms: f64,
-    pub host_info: HostInfo,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rssi_dbm: Option<i32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub snr: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hop_count: Option<u32>,
-}
-
-#[napi(object)]
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct CellularLogPayload {
-    pub mac_address: String,
-    pub text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub signal_strength: Option<SignalStrength>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub network_type: Option<NetworkType>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rsrp_dbm: Option<i32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub snr: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub battery_percentage: Option<u32>,
-}
-
-#[napi(object)]
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct MeshtasticLogPayload {
-    pub mac_address: String,
-    pub text: String,
-    pub signal_strength: SignalStrength,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub channel: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gateway_id: Option<String>,
-}
-
-#[napi(object)]
-#[derive(Serialize, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct NodeInfo {
-    pub name: String,
-    pub signal_strength: SignalStrength,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub network_type: Option<NetworkType>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub battery_percentage: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cpu_temperature: Option<f64>,
-    pub codes: Vec<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_update: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_punch: Option<String>,
-}
 
 #[derive(Serialize, Clone)]
 #[serde(tag = "type", content = "payload")]
@@ -263,9 +117,9 @@ impl MqttClient {
                 CellularLogMessage::DeviceEvent { .. } => None,
             },
             EventRs::SiPunches(si_punches) | EventRs::SiPunchesMeshtastic(si_punches, _) => Some(
-                YarocEvent::SiPunches(si_punches.into_iter().map(to_js_punch_log).collect()),
+                YarocEvent::SiPunches(si_punches.into_iter().map(SiPunchLog::from).collect()),
             ),
-            EventRs::SiPunch(si_punch) => Some(YarocEvent::SiPunch(to_js_punch(&si_punch))),
+            EventRs::SiPunch(si_punch) => Some(YarocEvent::SiPunch(SiPunch::from(&si_punch))),
             EventRs::MeshtasticLog(msh_log, service_envelope) => {
                 Some(YarocEvent::MeshtasticLog(MeshtasticLogPayload {
                     mac_address: msh_log.host_info.mac_address.to_string(),
@@ -276,7 +130,7 @@ impl MqttClient {
                 }))
             }
             EventRs::NodeInfos(node_infos) => Some(YarocEvent::NodeInfos(
-                node_infos.into_iter().map(to_js_node_info).collect(),
+                node_infos.into_iter().map(NodeInfo::from).collect(),
             )),
             EventRs::DeviceEvent { .. } => None,
         }
@@ -413,7 +267,7 @@ fn process_event(
             for (&mac, entry) in guard.iter_mut() {
                 if let Some(node) = lookup_node(mac) {
                     let was_connected = entry.signal_strength != SignalStrength::Disconnected;
-                    let updated = to_js_node_info(node);
+                    let updated = NodeInfo::from(node);
                     if mac.is_meshtastic()
                         && was_connected
                         && updated.signal_strength == SignalStrength::Disconnected
@@ -436,7 +290,7 @@ fn process_event(
         } else if let Some(mac) = updated_mac
             && let Some(node) = lookup_node(mac)
         {
-            guard.insert(mac, to_js_node_info(node));
+            guard.insert(mac, NodeInfo::from(node));
         }
     }
 
@@ -461,51 +315,6 @@ fn handle_event(
             }
             Err(err) => error!("Failed to serialize YarocEvent: {err}"),
         }
-    }
-}
-
-fn to_js_punch(punch: &SiPunchRs) -> SiPunch {
-    SiPunch {
-        card: punch.card,
-        code: u32::from(punch.code),
-        time: punch.time.to_rfc3339(),
-        mode: u32::from(punch.mode),
-    }
-}
-
-fn to_js_punch_log(log: yaroc_receiver::logs::SiPunchLog) -> SiPunchLog {
-    let rssi_dbm = log.rssi_snr.as_ref().map(|r| i32::from(r.rssi_dbm));
-    let snr = log.rssi_snr.as_ref().map(|r| f64::from(r.snr));
-    let hop_count = log.rssi_snr.as_ref().map(|r| u32::from(r.hop_count));
-
-    SiPunchLog {
-        punch: to_js_punch(&log.punch),
-        latency_ms: log.latency.num_milliseconds() as f64,
-        host_info: HostInfo {
-            name: log.host_info.name,
-            mac_address: log.host_info.mac_address.to_string(),
-        },
-        rssi_dbm,
-        snr,
-        hop_count,
-    }
-}
-
-fn to_js_node_info(node: yaroc_receiver::state::NodeInfo) -> NodeInfo {
-    let network_type = NetworkType::from_signal_info(&node.signal_info);
-    let cpu_temperature = node
-        .cpu_temperature
-        .filter(|t| t.is_finite())
-        .map(|t| (f64::from(t) * 10.0).round() / 10.0 + 0.0);
-    NodeInfo {
-        name: node.name,
-        signal_strength: node.signal_info.signal_strength().into(),
-        network_type,
-        battery_percentage: node.battery_percentage.map(u32::from),
-        cpu_temperature,
-        codes: node.codes,
-        last_update: node.last_update.map(|t| t.to_rfc3339()),
-        last_punch: node.last_punch.map(|t| t.to_rfc3339()),
     }
 }
 
@@ -552,9 +361,12 @@ fn parse_timezone(tz: &str) -> std::result::Result<FixedOffset, String> {
 mod tests {
     use super::*;
 
-    use yaroc_common::status::{CellSignalInfo, MiniCallHome};
-    use yaroc_receiver::logs::{MiniCallHomeLog, SiPunchLog as SiPunchLogRs};
-    use yaroc_receiver::state::NodeInfo as NodeInfoRs;
+    use yaroc_common::punch::SiPunch as SiPunchRs;
+    use yaroc_common::status::{
+        CellNetworkType as CellNetworkTypeRs, CellSignalInfo, MiniCallHome,
+    };
+    use yaroc_receiver::logs::MiniCallHomeLog;
+    use yaroc_receiver::state::{NodeInfo as NodeInfoRs, SignalInfo};
     use yaroc_receiver::system_info::HostInfo as HostInfoRs;
 
     #[test]
@@ -711,31 +523,6 @@ mod tests {
         assert!(!disc_obj.contains_key("networkType"));
         assert!(!disc_obj.contains_key("cpuTemperature"));
         assert!(!disc_obj.contains_key("batteryPercentage"));
-
-        assert_eq!(NetworkType::from_cell(CellNetworkTypeRs::Unknown), None);
-        assert_eq!(
-            NetworkType::from_signal_info(&SignalInfo::MeshtasticOverWire),
-            None
-        );
-        for (rs_type, expected_str) in [
-            (CellNetworkTypeRs::NbIotEcl0, "NbIotEcl0"),
-            (CellNetworkTypeRs::NbIotEcl1, "NbIotEcl1"),
-            (CellNetworkTypeRs::NbIotEcl2, "NbIotEcl2"),
-            (CellNetworkTypeRs::LteM, "LteM"),
-            (CellNetworkTypeRs::Umts, "Umts"),
-            (CellNetworkTypeRs::Lte, "Lte"),
-            (CellNetworkTypeRs::Nr5g, "Nr5g"),
-        ] {
-            let net = NetworkType::from_cell(rs_type).unwrap();
-            assert_eq!(
-                serde_json::to_value(net).unwrap(),
-                serde_json::json!(expected_str)
-            );
-        }
-        assert_eq!(
-            serde_json::to_value(NetworkType::LoRa).unwrap(),
-            serde_json::json!("LoRa")
-        );
     }
 
     #[test]
@@ -760,27 +547,6 @@ mod tests {
         assert!(!payload.contains_key("rsrpDbm"));
         assert!(!payload.contains_key("snr"));
         assert!(!payload.contains_key("batteryPercentage"));
-    }
-
-    #[test]
-    fn test_si_punch_log_omits_unset_optional_fields() {
-        let ts = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
-        let js_event = MqttClient::convert_event(EventRs::SiPunches(vec![SiPunchLogRs {
-            punch: SiPunchRs::new_send_last_record(1715004, 31, ts, 2),
-            latency: chrono::Duration::milliseconds(250),
-            host_info: HostInfoRs {
-                name: "spe01".to_string(),
-                mac_address: MacAddress::try_from("1234567890ab").unwrap(),
-            },
-            rssi_snr: None,
-        }]))
-        .unwrap();
-
-        let json = serde_json::to_value(&js_event).unwrap();
-        let payload = json["payload"][0].as_object().unwrap();
-        assert!(!payload.contains_key("rssiDbm"));
-        assert!(!payload.contains_key("snr"));
-        assert!(!payload.contains_key("hopCount"));
     }
 
     #[test]

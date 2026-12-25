@@ -1,0 +1,241 @@
+use napi_derive::napi;
+use serde::{Deserialize, Serialize};
+use yaroc_common::status::{
+    CellNetworkType as CellNetworkTypeRs, SignalStrength as SignalStrengthRs,
+};
+use yaroc_receiver::state::{NodeInfo as NodeInfoRs, SignalInfo};
+use yaroc_receiver::system_info::HostInfo as HostInfoRs;
+
+#[napi]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignalStrength {
+    Disconnected = 0,
+    Weak = 1,
+    Fair = 2,
+    Good = 3,
+    Excellent = 4,
+}
+
+impl From<SignalStrengthRs> for SignalStrength {
+    fn from(value: SignalStrengthRs) -> Self {
+        match value {
+            SignalStrengthRs::Disconnected => Self::Disconnected,
+            SignalStrengthRs::Weak => Self::Weak,
+            SignalStrengthRs::Fair => Self::Fair,
+            SignalStrengthRs::Good => Self::Good,
+            SignalStrengthRs::Excellent => Self::Excellent,
+        }
+    }
+}
+
+impl Serialize for SignalStrength {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        serializer.serialize_u8(*self as u8)
+    }
+}
+
+#[napi(string_enum)]
+#[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
+pub enum NetworkType {
+    NbIotEcl0,
+    NbIotEcl1,
+    NbIotEcl2,
+    LteM,
+    Umts,
+    Lte,
+    Nr5g,
+    LoRa,
+}
+
+impl NetworkType {
+    pub(crate) fn from_cell(value: CellNetworkTypeRs) -> Option<Self> {
+        match value {
+            CellNetworkTypeRs::Unknown => None,
+            CellNetworkTypeRs::NbIotEcl0 => Some(Self::NbIotEcl0),
+            CellNetworkTypeRs::NbIotEcl1 => Some(Self::NbIotEcl1),
+            CellNetworkTypeRs::NbIotEcl2 => Some(Self::NbIotEcl2),
+            CellNetworkTypeRs::LteM => Some(Self::LteM),
+            CellNetworkTypeRs::Umts => Some(Self::Umts),
+            CellNetworkTypeRs::Lte => Some(Self::Lte),
+            CellNetworkTypeRs::Nr5g => Some(Self::Nr5g),
+        }
+    }
+
+    pub(crate) fn from_signal_info(signal_info: &SignalInfo) -> Option<Self> {
+        match signal_info {
+            SignalInfo::Cell(cell) => Self::from_cell(cell.network_type),
+            SignalInfo::Meshtastic(_) => Some(Self::LoRa),
+            SignalInfo::MeshtasticOverWire | SignalInfo::Unknown => None,
+        }
+    }
+}
+
+#[napi(object)]
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct HostInfo {
+    pub name: String,
+    pub mac_address: String,
+}
+
+impl From<HostInfoRs> for HostInfo {
+    fn from(host_info: HostInfoRs) -> Self {
+        Self {
+            name: host_info.name,
+            mac_address: host_info.mac_address.to_string(),
+        }
+    }
+}
+
+#[napi(object)]
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct CellularLogPayload {
+    pub mac_address: String,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signal_strength: Option<SignalStrength>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_type: Option<NetworkType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rsrp_dbm: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snr: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery_percentage: Option<u32>,
+}
+
+#[napi(object)]
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct MeshtasticLogPayload {
+    pub mac_address: String,
+    pub text: String,
+    pub signal_strength: SignalStrength,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gateway_id: Option<String>,
+}
+
+#[napi(object)]
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeInfo {
+    pub name: String,
+    pub signal_strength: SignalStrength,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_type: Option<NetworkType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery_percentage: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_temperature: Option<f64>,
+    pub codes: Vec<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_update: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_punch: Option<String>,
+}
+
+impl From<NodeInfoRs> for NodeInfo {
+    fn from(node: NodeInfoRs) -> Self {
+        let network_type = NetworkType::from_signal_info(&node.signal_info);
+        let cpu_temperature = node
+            .cpu_temperature
+            .filter(|t| t.is_finite())
+            .map(|t| (f64::from(t) * 10.0).round() / 10.0 + 0.0);
+        Self {
+            name: node.name,
+            signal_strength: node.signal_info.signal_strength().into(),
+            network_type,
+            battery_percentage: node.battery_percentage.map(u32::from),
+            cpu_temperature,
+            codes: node.codes,
+            last_update: node.last_update.map(|t| t.to_rfc3339()),
+            last_punch: node.last_punch.map(|t| t.to_rfc3339()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use yaroc_common::status::CellSignalInfo;
+    use yaroc_receiver::state::{NodeInfo as NodeInfoRs, SignalInfo};
+
+    #[test]
+    fn test_network_type_conversions_and_serialization() {
+        assert_eq!(NetworkType::from_cell(CellNetworkTypeRs::Unknown), None);
+        assert_eq!(
+            NetworkType::from_signal_info(&SignalInfo::MeshtasticOverWire),
+            None
+        );
+        assert_eq!(NetworkType::from_signal_info(&SignalInfo::Unknown), None);
+        for (rs_type, expected_str) in [
+            (CellNetworkTypeRs::NbIotEcl0, "NbIotEcl0"),
+            (CellNetworkTypeRs::NbIotEcl1, "NbIotEcl1"),
+            (CellNetworkTypeRs::NbIotEcl2, "NbIotEcl2"),
+            (CellNetworkTypeRs::LteM, "LteM"),
+            (CellNetworkTypeRs::Umts, "Umts"),
+            (CellNetworkTypeRs::Lte, "Lte"),
+            (CellNetworkTypeRs::Nr5g, "Nr5g"),
+        ] {
+            let net = NetworkType::from_cell(rs_type).unwrap();
+            assert_eq!(
+                serde_json::to_value(net).unwrap(),
+                serde_json::json!(expected_str)
+            );
+        }
+        assert_eq!(
+            serde_json::to_value(NetworkType::LoRa).unwrap(),
+            serde_json::json!("LoRa")
+        );
+    }
+
+    #[test]
+    fn test_node_info_from_filters_non_finite_temp_and_rounds() {
+        let base = || NodeInfoRs {
+            name: "spe01".to_string(),
+            signal_info: SignalInfo::Cell(CellSignalInfo {
+                network_type: CellNetworkTypeRs::Lte,
+                rsrp_dbm: -85,
+                snr_cb: 150,
+                cellid: None,
+            }),
+            battery_percentage: Some(88),
+            cpu_temperature: None,
+            codes: vec![31],
+            last_update: None,
+            last_punch: None,
+        };
+
+        let nan_json = serde_json::to_value(NodeInfo::from(NodeInfoRs {
+            cpu_temperature: Some(f32::NAN),
+            ..base()
+        }))
+        .unwrap();
+        assert!(!nan_json.as_object().unwrap().contains_key("cpuTemperature"));
+
+        let inf_node = NodeInfo::from(NodeInfoRs {
+            cpu_temperature: Some(f32::INFINITY),
+            ..base()
+        });
+        assert_eq!(inf_node.cpu_temperature, None);
+
+        let rounded = NodeInfo::from(NodeInfoRs {
+            cpu_temperature: Some(47.26),
+            ..base()
+        });
+        assert_eq!(rounded.cpu_temperature, Some(47.3));
+
+        let neg_zero = NodeInfo::from(NodeInfoRs {
+            cpu_temperature: Some(-0.04),
+            ..base()
+        });
+        assert_eq!(neg_zero.cpu_temperature, Some(0.0));
+        assert!(neg_zero.cpu_temperature.unwrap().is_sign_positive());
+    }
+}
