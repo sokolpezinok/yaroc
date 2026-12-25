@@ -330,10 +330,10 @@ mod tests {
 
         let host = HostInfo::new("spe01", MacAddress::default());
         let err = decode_punches(&buf, host, Local::now().into()).unwrap_err();
-        assert!(matches!(
+        std::assert_matches!(
             err,
             crate::error::Error::CommonError(yaroc_common::error::Error::ParseError)
-        ));
+        );
     }
 
     #[test]

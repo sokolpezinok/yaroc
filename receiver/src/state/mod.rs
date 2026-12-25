@@ -428,10 +428,10 @@ mod tests {
         let mut state = FleetState::default();
         let now = Local::now().into();
         let err = state.punches(&buf, MacAddress::default(), now).unwrap_err();
-        assert!(matches!(
+        std::assert_matches!(
             err,
             Error::CommonError(yaroc_common::error::Error::ParseError)
-        ));
+        );
         assert!(state.node_info(MacAddress::default()).is_none());
     }
 
@@ -878,7 +878,7 @@ mod tests {
         status.update_rssi_snr(RssiSnr::new(-90, 4.0, 0).unwrap(), Local::now().into());
 
         let node_info = status.serialize();
-        assert!(matches!(node_info.signal_info, SignalInfo::Meshtastic(_)));
+        std::assert_matches!(node_info.signal_info, SignalInfo::Meshtastic(_));
 
         // Consume the new_node notification
         state.publish_node_infos().await;
