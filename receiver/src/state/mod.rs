@@ -1,7 +1,6 @@
 use chrono::DateTime;
 use chrono::prelude::*;
-use femtopb::Message as _;
-use log::{debug, error, info, trace, warn};
+use log::{debug, info, trace};
 use meshtastic::Message as _;
 use meshtastic::protobufs::{MeshPacket, ServiceEnvelope};
 use std::collections::{HashMap, HashSet};
@@ -17,124 +16,15 @@ use crate::meshtastic::{
 };
 use crate::mqtt::Message as MqttMessage;
 use crate::system_info::{HostInfo, MacAddress};
-use yaroc_common::proto::{Punches, Status};
 use yaroc_common::punch::SiPunch;
-use yaroc_common::status::{CellSignalInfo, SignalStrength, voltage_to_percent};
 
+mod cellular;
 mod timeouts;
 mod types;
 
+pub use cellular::CellularNodeStatus;
 use timeouts::NodeTimeouts;
 pub use types::{Event, NodeInfo, SignalInfo};
-
-/// Connection and cellular signal state of a cellular node.
-#[derive(Default, Clone, Copy, Debug, PartialEq)]
-enum CellularState {
-    /// The node is disconnected or has timed out.
-    #[default]
-    Disconnected,
-    /// Connected without cellular signal metrics.
-    Connected,
-    /// Connected with cellular signal metrics.
-    Cell(CellSignalInfo),
-}
-
-/// Tracks the diagnostic status and accumulated station codes of a cellular node.
-#[derive(Default, Clone)]
-pub struct CellularNodeStatus {
-    /// Information about the host device (MAC, name).
-    host_info: HostInfo,
-    /// Connection and cellular signal state of the node.
-    state: CellularState,
-    /// Current battery level of the node in percent.
-    battery_percentage: Option<u8>,
-    /// Last reported CPU temperature in degrees Celsius.
-    cpu_temperature: Option<f32>,
-    /// Set of station codes that have been punched through this node.
-    codes: HashSet<u16>,
-    /// Timestamp of the last received status update.
-    last_update: Option<DateTime<FixedOffset>>,
-    /// Timestamp of the last recorded punch.
-    last_punch: Option<DateTime<FixedOffset>>,
-}
-
-impl CellularNodeStatus {
-    /// Creates a new, default status tracker for the given cellular host.
-    pub fn new(host_info: HostInfo) -> Self {
-        Self {
-            host_info,
-            state: CellularState::Connected,
-            ..Self::default()
-        }
-    }
-
-    /// Returns whether the node is currently considered connected.
-    pub fn is_connected(&self) -> bool {
-        !matches!(self.state, CellularState::Disconnected)
-    }
-
-    /// Simulates or updates a disconnection event by clearing signal state.
-    pub fn disconnect(&mut self, now: DateTime<FixedOffset>) {
-        self.state = CellularState::Disconnected;
-        self.last_update = Some(now);
-    }
-
-    /// Translates raw battery voltage into a percentage and stores it.
-    pub fn update_voltage(&mut self, mv: u16) {
-        let percent = voltage_to_percent(mv);
-        self.battery_percentage = Some(percent);
-    }
-
-    /// Updates the signal state and update timestamp upon a status update.
-    pub fn mqtt_connect_update(
-        &mut self,
-        signal_info: Option<CellSignalInfo>,
-        now: DateTime<FixedOffset>,
-    ) {
-        self.state = match signal_info {
-            Some(signal_info) => CellularState::Cell(signal_info),
-            None => CellularState::Connected,
-        };
-        self.last_update = Some(now);
-    }
-
-    /// Updates punch-related metrics, storing the punch time and recording the code.
-    pub fn punch(&mut self, punch: &SiPunch) {
-        if !self.is_connected() {
-            self.state = CellularState::Connected;
-        }
-        self.last_punch = self.last_punch.max(Some(punch.time));
-        self.codes.insert(punch.code);
-    }
-
-    /// Converts the cellular node status into a standard, serializable [`NodeInfo`].
-    pub fn serialize(&self) -> NodeInfo {
-        let signal_info = match self.state {
-            CellularState::Disconnected => SignalInfo::Disconnected,
-            CellularState::Connected => SignalInfo::Connected,
-            CellularState::Cell(signal_info) => SignalInfo::Cell(signal_info),
-        };
-
-        NodeInfo {
-            name: self.host_info.name.clone(),
-            signal_info,
-            battery_percentage: self.battery_percentage,
-            cpu_temperature: self.cpu_temperature,
-            codes: self.codes.iter().copied().collect(),
-            last_update: self.last_update,
-            last_punch: self.last_punch,
-        }
-    }
-
-    /// Returns the signal strength of the cellular connection.
-    pub fn signal_strength(&self) -> SignalStrength {
-        match self.state {
-            CellularState::Disconnected => SignalStrength::Disconnected,
-            CellularState::Connected => SignalStrength::Weak,
-            CellularState::Cell(cell_signal_info) => cell_signal_info.signal_strength(),
-        }
-    }
-}
 
 /// Connection and radio signal state of a Meshtastic node.
 #[derive(Default, Clone, Debug, PartialEq)]
@@ -398,33 +288,8 @@ impl FleetState {
         mac_address: MacAddress,
         now: DateTime<FixedOffset>,
     ) -> crate::Result<CellularLogMessage> {
-        let status_proto = Status::decode(payload)?;
-        let log_message =
-            CellularLogMessage::from_proto(status_proto, self.resolve(mac_address), now)?;
-
-        let mut disconnected = false;
-        let status = self.cellular_node_status(mac_address);
-        match &log_message {
-            CellularLogMessage::MCH(mch_log) => {
-                let mch = &mch_log.mini_call_home;
-                status.mqtt_connect_update(mch.signal_info, now);
-                if let Some(batt_mv) = mch.batt_mv {
-                    status.update_voltage(batt_mv);
-                }
-                if let Some(temp) = mch.cpu_temperature.filter(|t| t.is_finite()) {
-                    status.cpu_temperature = Some(temp);
-                }
-            }
-            CellularLogMessage::Disconnected { .. } => {
-                status.disconnect(now);
-                disconnected = true;
-            }
-            CellularLogMessage::DeviceEvent { .. } => {
-                if !status.is_connected() {
-                    status.state = CellularState::Connected;
-                }
-            }
-        }
+        let log_message = cellular::decode_status(payload, self.resolve(mac_address), now)?;
+        let disconnected = self.cellular_node_status(mac_address).apply_log(&log_message, now);
         if disconnected {
             self.timeouts.cancel(&mac_address);
             self.node_infos_notify.notify_one();
@@ -445,20 +310,7 @@ impl FleetState {
         mac_address: MacAddress,
         now: DateTime<FixedOffset>,
     ) -> Result<Vec<SiPunchLog>, Error> {
-        let punches = Punches::decode(payload)?;
-        let host_info = self.resolve(mac_address);
-        let mut result = Vec::with_capacity(punches.punches.len());
-        for punch in punches.punches.into_iter().flatten() {
-            let si_punch_log = SiPunchLog::from_bytes(punch, host_info.clone(), now);
-            let Some((si_punch_log, rest)) = si_punch_log else {
-                error!("Wrong punch format: {:?}", punch);
-                continue;
-            };
-            result.push(si_punch_log);
-            if !rest.is_empty() {
-                warn!("Residual bytes after parsing punch: {rest:?}");
-            }
-        }
+        let result = cellular::decode_punches(payload, self.resolve(mac_address), now)?;
         if !result.is_empty() {
             let status = self.cellular_node_status(mac_address);
             for si_punch_log in &result {
@@ -597,7 +449,7 @@ impl FleetState {
                     && status.is_connected()
                 {
                     status.disconnect(Local::now().into());
-                    info!("Cellular node {} timed out", status.host_info.name);
+                    info!("Cellular node {} timed out", status.name());
                 }
             }
             MacAddress::Meshtastic(mac_address) => {
@@ -667,11 +519,12 @@ mod test_punch {
     use super::*;
 
     use yaroc_common::proto::status::Msg;
-    use yaroc_common::proto::{MiniCallHome, Timestamp};
+    use yaroc_common::proto::{MiniCallHome, Punches, Status, Timestamp};
     use yaroc_common::punch::SiPunch;
+    use yaroc_common::status::{SignalStrength, voltage_to_percent};
 
     use chrono::Local;
-    use femtopb::{EnumValue, Repeated};
+    use femtopb::{EnumValue, Message as _, Repeated};
 
     #[tokio::test]
     async fn test_wrong_punch() {
@@ -797,21 +650,24 @@ mod test_punch {
             ..Default::default()
         };
         let mut state = FleetState::new(vec![("spe01".to_owned(), MacAddress::default())]);
+        let tz = FixedOffset::east_opt(3600).unwrap();
+        let now = Local::now().with_timezone(&tz);
         // Pretend we were connected first
         let status_node = state.cellular_node_status(MacAddress::default());
-        status_node.state = CellularState::Cell(yaroc_common::status::CellSignalInfo {
-            network_type: yaroc_common::status::CellNetworkType::Lte,
-            rsrp_dbm: -90,
-            snr_cb: 110,
-            cellid: None,
-        });
+        status_node.mqtt_connect_update(
+            Some(yaroc_common::status::CellSignalInfo {
+                network_type: yaroc_common::status::CellNetworkType::Lte,
+                rsrp_dbm: -90,
+                snr_cb: 110,
+                cellid: None,
+            }),
+            now,
+        );
         // Consume the initial new-node notification
         state.publish_node_infos().await;
 
         let mut buffer = vec![0u8; status.encoded_len()];
         status.encode(&mut buffer.as_mut_slice()).unwrap();
-        let tz = FixedOffset::east_opt(3600).unwrap();
-        let now = Local::now().with_timezone(&tz);
         let log_message = state.status_update(&buffer, MacAddress::default(), now).unwrap();
         std::assert_matches!(log_message, CellularLogMessage::Disconnected { .. });
 
@@ -923,13 +779,15 @@ mod test_punch {
 
         // If previously on cellular, a subsequent signal-less MiniCallHome clears stale cell info
         // while keeping the node connected
-        state.cellular_node_status(mac).state =
-            CellularState::Cell(yaroc_common::status::CellSignalInfo {
+        state.cellular_node_status(mac).mqtt_connect_update(
+            Some(yaroc_common::status::CellSignalInfo {
                 network_type: yaroc_common::status::CellNetworkType::LteM,
                 rsrp_dbm: -85,
                 snr_cb: 100,
                 cellid: None,
-            });
+            }),
+            t1,
+        );
         let now = t2.with_timezone(&tz);
         state.status_update(&buf, mac, now).unwrap();
 
@@ -957,29 +815,6 @@ mod test_punch {
 
         let node_infos = state.node_infos();
         assert_eq!(node_infos[0].signal_info, SignalInfo::Connected);
-    }
-
-    #[test]
-    fn test_cellular_punch_monotonicity() {
-        let mut status = CellularNodeStatus::default();
-        let t1 = DateTime::parse_from_rfc3339("2024-01-01T12:00:00+00:00").unwrap();
-        let t2 = DateTime::parse_from_rfc3339("2024-01-01T12:05:00+00:00").unwrap();
-        let t0 = DateTime::parse_from_rfc3339("2024-01-01T11:55:00+00:00").unwrap();
-
-        let punch1 = SiPunch::new_send_last_record(1715004, 47, t1, 2);
-        let punch2 = SiPunch::new_send_last_record(1715004, 47, t2, 2);
-        let punch0 = SiPunch::new_send_last_record(1715004, 47, t0, 2);
-
-        status.punch(&punch1);
-        assert_eq!(status.serialize().last_punch, Some(t1));
-
-        // Older punch should not move last_punch backwards
-        status.punch(&punch0);
-        assert_eq!(status.serialize().last_punch, Some(t1));
-
-        // Newer punch moves last_punch forward
-        status.punch(&punch2);
-        assert_eq!(status.serialize().last_punch, Some(t2));
     }
 
     #[tokio::test]
@@ -1090,7 +925,7 @@ mod test_meshtastic {
 
     use crate::meshtastic::RssiSnr;
     use crate::test_utils::decoded_service_envelope;
-    use yaroc_common::status::{CellNetworkType, CellSignalInfo};
+    use yaroc_common::status::SignalStrength;
 
     #[tokio::test]
     async fn test_meshtastic_serial() {
@@ -1211,30 +1046,6 @@ mod test_meshtastic {
             .unwrap();
         let node_infos = state.node_infos();
         assert_eq!(node_infos.len(), 1);
-    }
-
-    #[test]
-    fn test_cellular_node_signal_strength() {
-        let now = Local::now().into();
-        let mut status = CellularNodeStatus::default();
-        assert_eq!(status.signal_strength(), SignalStrength::Disconnected);
-
-        status.mqtt_connect_update(None, now);
-        assert_eq!(status.signal_strength(), SignalStrength::Weak);
-
-        status.mqtt_connect_update(
-            Some(CellSignalInfo {
-                network_type: CellNetworkType::Lte,
-                rsrp_dbm: -90,
-                snr_cb: 140,
-                cellid: None,
-            }),
-            now,
-        );
-        assert_eq!(status.signal_strength(), SignalStrength::Excellent);
-
-        status.disconnect(now);
-        assert_eq!(status.signal_strength(), SignalStrength::Disconnected);
     }
 
     #[tokio::test]
