@@ -5,6 +5,7 @@ authors = [
   {name = "Lukáš Poláček", email = "lukas@polacek.email" }
 ]
 description = "Yet Another ROC, radio online control"
+readme = "../README.md"
 license = {text = "GPL-3.0-or-later"}
 keywords = ["sport", "orienteering", "split times", "online control", "radio control"]
 requires-python = ">=3.11"
@@ -58,6 +59,11 @@ lsp = [
   "ruff-lsp",
   "pylsp-mypy",
 ]
+
+[project.urls]
+Homepage = "https://github.com/sokolpezinok/yaroc"
+Repository = "https://github.com/sokolpezinok/yaroc"
+Issues = "https://github.com/sokolpezinok/yaroc/issues"
 
 [project.scripts]
 send-punch = "yaroc.scripts.send_punch:main"

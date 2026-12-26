@@ -177,7 +177,7 @@ The `yaroc` command (installed automatically as part of the `yaroc` package) use
 
 ### Configuration File (`nrf52840.toml`)
 
-A template configuration is available at [conf/nrf52840.toml.example](conf/nrf52840.toml.example). Here is an example:
+A template configuration is available at [conf/nrf52840.toml.example](https://github.com/sokolpezinok/yaroc/blob/master/conf/nrf52840.toml.example). Here is an example:
 
 ```toml
 minicallhome_interval = 30           # Mini-call-home status interval in seconds
@@ -532,7 +532,7 @@ The Python package uses **[maturin](https://www.maturin.rs/)** as its build syst
 
 The TypeScript/JavaScript bindings are published to npm as [`@lukasp47/yaroc`](https://www.npmjs.com/package/@lukasp47/yaroc) and built using [NAPI-RS](https://napi.rs/).
 
-See the [TypeScript README](typescript/README.md) for installation, usage guide, event types, and examples:
+See the [TypeScript README](https://github.com/sokolpezinok/yaroc/blob/master/typescript/README.md) for installation, usage guide, event types, and examples:
 
 ```sh
 cd typescript
