@@ -195,12 +195,12 @@ mod tests {
     use super::*;
 
     use chrono::Local;
-    use femtopb::{EnumValue, Repeated};
-    use yaroc_common::proto::status::Msg;
+    use femtopb::EnumValue;
     use yaroc_common::proto::{MiniCallHome, Timestamp};
     use yaroc_common::status::CellNetworkType;
 
     use crate::system_info::MacAddress;
+    use crate::test_utils::{mini_call_home_bytes, punches_bytes};
 
     #[test]
     fn test_cellular_punch_monotonicity() {
@@ -310,13 +310,7 @@ mod tests {
     fn test_decode_punches_valid() {
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.793+01:00").unwrap();
         let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
-        let punches_slice: &[&[u8]] = &[&punch];
-        let punches = Punches {
-            punches: Repeated::from_slice(punches_slice),
-            ..Default::default()
-        };
-        let mut buf = vec![0u8; punches.encoded_len()];
-        punches.encode(&mut buf.as_mut_slice()).unwrap();
+        let buf = punches_bytes(&[&punch]);
 
         let host = HostInfo::new("spe01", MacAddress::default());
         let punch_logs = decode_punches(&buf, host, Local::now().into()).unwrap();
@@ -327,13 +321,7 @@ mod tests {
 
     #[test]
     fn test_decode_punches_invalid_returns_error() {
-        let punches_slice: &[&[u8]] = &[b"\x12\x43\xa7"];
-        let punches = Punches {
-            punches: Repeated::from_slice(punches_slice),
-            ..Default::default()
-        };
-        let mut buf = vec![0u8; punches.encoded_len()];
-        punches.encode(&mut buf.as_mut_slice()).unwrap();
+        let buf = punches_bytes(&[b"\x12\x43\xa7"]);
 
         let host = HostInfo::new("spe01", MacAddress::default());
         let err = decode_punches(&buf, host, Local::now().into()).unwrap_err();
@@ -348,13 +336,7 @@ mod tests {
         let fin_tz = FixedOffset::east_opt(3 * 3600).unwrap();
         let punch_time = DateTime::parse_from_rfc3339("2026-06-19T11:24:00+03:00").unwrap();
         let punch = SiPunch::new_send_last_record(1715004, 47, punch_time, 2).raw;
-        let punches_slice: &[&[u8]] = &[&punch];
-        let punches = Punches {
-            punches: Repeated::from_slice(punches_slice),
-            ..Default::default()
-        };
-        let mut buf = vec![0u8; punches.encoded_len()];
-        punches.encode(&mut buf.as_mut_slice()).unwrap();
+        let buf = punches_bytes(&[&punch]);
 
         let server_now = DateTime::parse_from_rfc3339("2026-06-19T10:24:03+02:00").unwrap();
         let now = server_now.with_timezone(&fin_tz);
@@ -370,24 +352,18 @@ mod tests {
 
     #[test]
     fn test_decode_status_mch() {
-        let timestamp = Timestamp {
-            millis_epoch: 1_706_523_131_124, // 2024-01-29T11:12:11.124+01:00
-            ..Default::default()
-        };
-        let status = Status {
-            msg: Some(Msg::MiniCallHome(MiniCallHome {
-                cpu_temperature: 47.0,
-                millivolts: 3847,
-                network_type: EnumValue::Known(yaroc_common::proto::CellNetworkType::LteM),
-                rsrp_dbm: -80,
-                signal_snr_cb: 120,
-                time: Some(timestamp),
+        let buffer = mini_call_home_bytes(MiniCallHome {
+            cpu_temperature: 47.0,
+            millivolts: 3847,
+            network_type: EnumValue::Known(yaroc_common::proto::CellNetworkType::LteM),
+            rsrp_dbm: -80,
+            signal_snr_cb: 120,
+            time: Some(Timestamp {
+                millis_epoch: 1_706_523_131_124, // 2024-01-29T11:12:11.124+01:00
                 ..Default::default()
-            })),
+            }),
             ..Default::default()
-        };
-        let mut buffer = vec![0u8; status.encoded_len()];
-        status.encode(&mut buffer.as_mut_slice()).unwrap();
+        });
 
         let tz = FixedOffset::east_opt(3600).unwrap();
         let now = Local::now().with_timezone(&tz);

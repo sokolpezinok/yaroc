@@ -311,14 +311,14 @@ mod tests {
     use super::*;
 
     use chrono::{DateTime, Local};
-    use femtopb::{Message as _, Repeated};
     use futures::Stream;
     use meshtastic::protobufs::PortNum;
     use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
     use tokio::time::timeout;
     use tokio_stream::wrappers::UnboundedReceiverStream;
-    use yaroc_common::proto::Punches;
     use yaroc_common::punch::RawPunch;
+
+    use crate::test_utils::punches_bytes;
 
     type TestChannels = (
         MessageHandler,
@@ -465,13 +465,7 @@ mod tests {
 
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.793+01:00").unwrap();
         let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
-        let punches_slice: &[&[u8]] = &[&punch];
-        let punches = Punches {
-            punches: Repeated::from_slice(punches_slice),
-            ..Default::default()
-        };
-        let mut buf = vec![0u8; punches.encoded_len()];
-        punches.encode(&mut buf.as_mut_slice()).unwrap();
+        let buf = punches_bytes(&[&punch]);
 
         mqtt_tx
             .send(Ok(crate::mqtt::Message::Punches(
@@ -500,13 +494,7 @@ mod tests {
     async fn test_message_handler_builder_timezone_mqtt_punch() {
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.793+02:00").unwrap();
         let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
-        let punches_slice: &[&[u8]] = &[&punch];
-        let punches = Punches {
-            punches: Repeated::from_slice(punches_slice),
-            ..Default::default()
-        };
-        let mut buf = vec![0u8; punches.encoded_len()];
-        punches.encode(&mut buf.as_mut_slice()).unwrap();
+        let buf = punches_bytes(&[&punch]);
 
         let tz = FixedOffset::west_opt(5 * 3600).unwrap();
         let now = DateTime::parse_from_rfc3339("2023-11-23T17:05:00+02:00")
@@ -544,13 +532,7 @@ mod tests {
             let expected_offset = *local_now.fixed_offset().offset();
             let punch_time = DateTime::parse_from_rfc3339("2026-01-15T10:00:03.793+00:00").unwrap();
             let punch = SiPunch::new_send_last_record(1715004, 47, punch_time, 2).raw;
-            let punches_slice: &[&[u8]] = &[&punch];
-            let punches = Punches {
-                punches: Repeated::from_slice(punches_slice),
-                ..Default::default()
-            };
-            let mut buf = vec![0u8; punches.encoded_len()];
-            punches.encode(&mut buf.as_mut_slice()).unwrap();
+            let buf = punches_bytes(&[&punch]);
 
             let event = handler
                 .fleet_state
