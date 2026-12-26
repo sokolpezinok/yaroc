@@ -1,7 +1,8 @@
 use napi_derive::napi;
 use serde::{Deserialize, Serialize};
 use yaroc_common::status::{
-    CellNetworkType as CellNetworkTypeRs, SignalStrength as SignalStrengthRs,
+    CellNetworkType as CellNetworkTypeRs, CellSignalInfo as CellSignalInfoRs,
+    SignalStrength as SignalStrengthRs,
 };
 use yaroc_receiver::meshtastic::RssiSnr as RssiSnrRs;
 use yaroc_receiver::state::{NodeInfo as NodeInfoRs, SignalInfo};
@@ -94,6 +95,28 @@ impl From<HostInfoRs> for HostInfo {
 }
 
 #[napi(object)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CellSignalInfo {
+    pub signal_strength: SignalStrength,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_type: Option<NetworkType>,
+    pub rsrp_dbm: i32,
+    pub snr: f64,
+}
+
+impl From<&CellSignalInfoRs> for CellSignalInfo {
+    fn from(info: &CellSignalInfoRs) -> Self {
+        Self {
+            signal_strength: info.signal_strength().into(),
+            network_type: NetworkType::from_cell(info.network_type),
+            rsrp_dbm: i32::from(info.rsrp_dbm),
+            snr: f64::from(info.snr_cb) / 10.0,
+        }
+    }
+}
+
+#[napi(object)]
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CellularLogPayload {
@@ -102,11 +125,7 @@ pub struct CellularLogPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signal_strength: Option<SignalStrength>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub network_type: Option<NetworkType>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rsrp_dbm: Option<i32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub snr: Option<f64>,
+    pub signal_info: Option<CellSignalInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub battery_percentage: Option<u32>,
 }
@@ -187,7 +206,6 @@ impl From<NodeInfoRs> for NodeInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use yaroc_common::status::CellSignalInfo;
     use yaroc_receiver::state::{NodeInfo as NodeInfoRs, SignalInfo};
 
     #[test]
@@ -227,7 +245,7 @@ mod tests {
     fn test_node_info_from_filters_non_finite_temp_and_rounds() {
         let base = || NodeInfoRs {
             name: "spe01".to_string(),
-            signal_info: SignalInfo::Cell(CellSignalInfo {
+            signal_info: SignalInfo::Cell(CellSignalInfoRs {
                 network_type: CellNetworkTypeRs::Lte,
                 rsrp_dbm: -85,
                 snr_cb: 150,
@@ -265,5 +283,26 @@ mod tests {
         });
         assert_eq!(neg_zero.cpu_temperature, Some(0.0));
         assert!(neg_zero.cpu_temperature.unwrap().is_sign_positive());
+    }
+
+    #[test]
+    fn test_cell_signal_info_omits_unknown_network_type() {
+        let info = CellSignalInfo::from(&CellSignalInfoRs {
+            network_type: CellNetworkTypeRs::Unknown,
+            rsrp_dbm: -95,
+            snr_cb: 45,
+            cellid: None,
+        });
+        assert_eq!(info.signal_strength, SignalStrength::Weak);
+        assert_eq!(info.network_type, None);
+        assert_eq!(info.rsrp_dbm, -95);
+        assert_eq!(info.snr, 4.5);
+
+        let json = serde_json::to_value(&info).unwrap();
+        let obj = json.as_object().unwrap();
+        assert!(!obj.contains_key("networkType"));
+        assert_eq!(obj["signalStrength"], serde_json::json!(1));
+        assert_eq!(obj["rsrpDbm"], serde_json::json!(-95));
+        assert_eq!(obj["snr"], serde_json::json!(4.5));
     }
 }

@@ -9,6 +9,6 @@ pub use config::{DnsEntry, MqttConfig};
 pub use events::YarocEvent;
 pub use punch::{SiPunch, SiPunchLog};
 pub use status::{
-    CellularLogPayload, HostInfo, MeshtasticLogPayload, NetworkType, NodeInfo, RssiSnr,
-    SignalStrength,
+    CellSignalInfo, CellularLogPayload, HostInfo, MeshtasticLogPayload, NetworkType, NodeInfo,
+    RssiSnr, SignalStrength,
 };

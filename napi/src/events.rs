@@ -7,7 +7,7 @@ use yaroc_receiver::system_info::MacAddress;
 
 use crate::punch::{SiPunch, SiPunchLog};
 use crate::status::{
-    CellularLogPayload, MeshtasticLogPayload, NetworkType, NodeInfo, RssiSnr, SignalStrength,
+    CellSignalInfo, CellularLogPayload, MeshtasticLogPayload, NodeInfo, RssiSnr, SignalStrength,
 };
 
 #[derive(Serialize, Clone)]
@@ -24,22 +24,14 @@ fn convert_event(event: EventRs) -> Option<YarocEvent> {
     match event {
         EventRs::CellularLog(cell_log) => match cell_log {
             CellularLogMessage::MCH(ref mch) => {
-                let signal_strength = cell_log.signal_strength().map(Into::into);
-                let network_type = mch
-                    .mini_call_home
-                    .signal_info
-                    .and_then(|s| NetworkType::from_cell(s.network_type));
-                let rsrp = mch.mini_call_home.signal_info.as_ref().map(|s| i32::from(s.rsrp_dbm));
-                let snr =
-                    mch.mini_call_home.signal_info.as_ref().map(|s| f64::from(s.snr_cb) / 10.0);
+                let signal_info = mch.mini_call_home.signal_info.as_ref().map(CellSignalInfo::from);
+                let signal_strength = signal_info.as_ref().map(|s| s.signal_strength);
                 let battery = mch.mini_call_home.batt_percents().map(u32::from);
                 Some(YarocEvent::CellularLog(CellularLogPayload {
                     mac_address: cell_log.mac_address().to_string(),
                     text: format!("{cell_log}"),
                     signal_strength,
-                    network_type,
-                    rsrp_dbm: rsrp,
-                    snr,
+                    signal_info,
                     battery_percentage: battery,
                 }))
             }
@@ -48,9 +40,7 @@ fn convert_event(event: EventRs) -> Option<YarocEvent> {
                     mac_address: cell_log.mac_address().to_string(),
                     text: format!("{cell_log}"),
                     signal_strength: Some(SignalStrength::Disconnected),
-                    network_type: None,
-                    rsrp_dbm: None,
-                    snr: None,
+                    signal_info: None,
                     battery_percentage: None,
                 }))
             }
@@ -141,9 +131,7 @@ impl NodeCache {
                             mac_address,
                             text: format!("{name} timed out"),
                             signal_strength: Some(SignalStrength::Disconnected),
-                            network_type: None,
-                            rsrp_dbm: None,
-                            snr: None,
+                            signal_info: None,
                             battery_percentage: None,
                         }));
                     }
@@ -166,9 +154,10 @@ impl NodeCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::status::NetworkType;
     use yaroc_common::punch::SiPunch as SiPunchRs;
     use yaroc_common::status::{
-        CellNetworkType as CellNetworkTypeRs, CellSignalInfo, MiniCallHome,
+        CellNetworkType as CellNetworkTypeRs, CellSignalInfo as CellSignalInfoRs, MiniCallHome,
     };
     use yaroc_receiver::logs::MiniCallHomeLog;
     use yaroc_receiver::state::SignalInfo;
@@ -183,7 +172,7 @@ mod tests {
 
         // Case 1: MCH CellularLog
         let mch = MiniCallHome {
-            signal_info: Some(CellSignalInfo {
+            signal_info: Some(CellSignalInfoRs {
                 network_type: CellNetworkTypeRs::Lte,
                 rsrp_dbm: -85,
                 snr_cb: 120, // 12.0 dB
@@ -202,13 +191,29 @@ mod tests {
         let event = EventRs::CellularLog(cell_log_msg);
         let js_event = convert_event(event).unwrap();
 
-        if let YarocEvent::CellularLog(payload) = js_event {
+        if let YarocEvent::CellularLog(payload) = &js_event {
             assert_eq!(payload.mac_address, "1234567890ab");
             assert_eq!(payload.signal_strength, Some(SignalStrength::Good));
-            assert_eq!(payload.network_type, Some(NetworkType::Lte));
-            assert_eq!(payload.rsrp_dbm, Some(-85));
-            assert_eq!(payload.snr, Some(12.0));
+            assert_eq!(
+                payload.signal_info,
+                Some(CellSignalInfo {
+                    signal_strength: SignalStrength::Good,
+                    network_type: Some(NetworkType::Lte),
+                    rsrp_dbm: -85,
+                    snr: 12.0,
+                })
+            );
             assert_eq!(payload.battery_percentage, Some(88));
+            let cell_json = serde_json::to_value(&js_event).unwrap();
+            assert_eq!(
+                cell_json["payload"]["signalInfo"],
+                serde_json::json!({
+                    "signalStrength": 3,
+                    "networkType": "Lte",
+                    "rsrpDbm": -85,
+                    "snr": 12.0
+                })
+            );
         } else {
             panic!("Expected CellularLog event");
         }
@@ -227,9 +232,7 @@ mod tests {
             serde_json::json!("TestNode disconnected client: test_client")
         );
         assert_eq!(disc_obj["signalStrength"], serde_json::json!(0));
-        assert!(!disc_obj.contains_key("networkType"));
-        assert!(!disc_obj.contains_key("rsrpDbm"));
-        assert!(!disc_obj.contains_key("snr"));
+        assert!(!disc_obj.contains_key("signalInfo"));
         assert!(!disc_obj.contains_key("batteryPercentage"));
 
         // Case 3: DeviceEvent remains suppressed from CellularLog
@@ -249,7 +252,7 @@ mod tests {
         let js_event = convert_event(EventRs::NodeInfos(vec![
             NodeInfoRs {
                 name: "cell01".to_string(),
-                signal_info: SignalInfo::Cell(CellSignalInfo {
+                signal_info: SignalInfo::Cell(CellSignalInfoRs {
                     network_type: CellNetworkTypeRs::Lte,
                     rsrp_dbm: -85,
                     snr_cb: 150,
@@ -316,9 +319,7 @@ mod tests {
         let json = serde_json::to_value(&js_event).unwrap();
         let payload = json["payload"].as_object().unwrap();
         assert!(!payload.contains_key("signalStrength"));
-        assert!(!payload.contains_key("networkType"));
-        assert!(!payload.contains_key("rsrpDbm"));
-        assert!(!payload.contains_key("snr"));
+        assert!(!payload.contains_key("signalInfo"));
         assert!(!payload.contains_key("batteryPercentage"));
     }
 
@@ -510,7 +511,7 @@ mod tests {
             disc_payload.signal_strength,
             Some(SignalStrength::Disconnected)
         );
-        assert_eq!(disc_payload.network_type, None);
+        assert_eq!(disc_payload.signal_info, None);
 
         let node = cache.get("1234567890ab").unwrap();
         assert_eq!(node.signal_strength, SignalStrength::Disconnected);
@@ -683,7 +684,7 @@ mod tests {
         });
         let connected_node = NodeInfoRs {
             name: "spe01".to_string(),
-            signal_info: SignalInfo::Cell(CellSignalInfo {
+            signal_info: SignalInfo::Cell(CellSignalInfoRs {
                 network_type: CellNetworkTypeRs::Lte,
                 rsrp_dbm: -85,
                 snr_cb: 120,
@@ -731,15 +732,11 @@ mod tests {
             timeout_log.signal_strength,
             Some(SignalStrength::Disconnected)
         );
-        assert_eq!(timeout_log.network_type, None);
-        assert_eq!(timeout_log.rsrp_dbm, None);
-        assert_eq!(timeout_log.snr, None);
+        assert_eq!(timeout_log.signal_info, None);
         assert_eq!(timeout_log.battery_percentage, None);
         let timeout_json = serde_json::to_value(&timeout_events[0]).unwrap();
         let timeout_obj = timeout_json["payload"].as_object().unwrap();
-        assert!(!timeout_obj.contains_key("networkType"));
-        assert!(!timeout_obj.contains_key("rsrpDbm"));
-        assert!(!timeout_obj.contains_key("snr"));
+        assert!(!timeout_obj.contains_key("signalInfo"));
         assert!(!timeout_obj.contains_key("batteryPercentage"));
         assert!(matches!(timeout_events[1], YarocEvent::NodeInfos(_)));
 
@@ -812,7 +809,7 @@ mod tests {
             |_| {
                 Some(NodeInfoRs {
                     name: "spe01".to_string(),
-                    signal_info: SignalInfo::Cell(CellSignalInfo {
+                    signal_info: SignalInfo::Cell(CellSignalInfoRs {
                         network_type: CellNetworkTypeRs::Lte,
                         rsrp_dbm: -85,
                         snr_cb: 120,

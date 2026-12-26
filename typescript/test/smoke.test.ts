@@ -1,6 +1,7 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  CellSignalInfo,
   CellularLogPayload,
   MeshtasticLogPayload,
   MqttClient,
@@ -91,11 +92,17 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
     assert.fail('Expected NodeInfos YarocEvent');
   }
 
+  const signalInfo: CellSignalInfo = {
+    signalStrength: SignalStrength.Good,
+    networkType: 'Nr5g',
+    rsrpDbm: -85,
+    snr: 12.0,
+  };
   const cellLog: CellularLogPayload = {
     macAddress: '1234567890ab',
     text: 'spe01 12:00:00',
     signalStrength: SignalStrength.Good,
-    networkType: 'Nr5g',
+    signalInfo,
   };
   const rssiSnr: RssiSnr = {
     rssiDbm: -98,
@@ -117,7 +124,12 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
     rssiSnr,
   };
   assert.equal(cellLog.signalStrength, 3);
-  assert.equal(cellLog.networkType, 'Nr5g');
+  assert.deepEqual(cellLog.signalInfo, {
+    signalStrength: 3,
+    networkType: 'Nr5g',
+    rsrpDbm: -85,
+    snr: 12.0,
+  });
   assert.equal(mshLog.signalStrength, 4);
   assert.deepEqual(mshLog.rssiSnr, { rssiDbm: -98, snr: 6.5, hopCount: 1 });
   assert.deepEqual(punchLog.rssiSnr, { rssiDbm: -98, snr: 6.5, hopCount: 1 });
@@ -133,6 +145,7 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
     signalStrength: SignalStrength.Disconnected,
   };
   assert.equal(cellDisc.signalStrength, 0);
+  assert.equal(cellDisc.signalInfo, undefined);
   assert.equal(mshTimeout.signalStrength, 0);
   assert.equal(mshTimeout.rssiSnr, undefined);
   assert.equal(mshTimeout.channel, undefined);

@@ -116,7 +116,7 @@ The callback passed to `client.start()` receives a `YarocEvent` union:
 | `{ status: 'initialized' }` | — | Emitted when background worker threads and MQTT connections are ready. |
 | `{ type: 'SiPunches' }` | `SiPunchLog[]` | Batch of SI punches with latency, optional `rssiSnr` (RSSI, SNR, hop count), and host metadata. |
 | `{ type: 'SiPunch' }` | `SiPunch` | Individual punch event (card number, code, time, mode). |
-| `{ type: 'CellularLog' }` | `CellularLogPayload` | Cellular modem updates and disconnects (`signalStrength` `0`–`4` bars, `networkType`, RSRP, SNR, battery %). |
+| `{ type: 'CellularLog' }` | `CellularLogPayload` | Cellular modem updates and disconnects (`signalStrength` `0`–`4` bars, optional `signalInfo` with `signalStrength`, `networkType`, RSRP & SNR, and optional battery %). |
 | `{ type: 'MeshtasticLog' }` | `MeshtasticLogPayload` | Meshtastic radio packets and timeouts (sender MAC address, `signalStrength` `0`–`4` bars, optional `rssiSnr`, gateway ID & channel, message text). |
 | `{ type: 'NodeInfos' }` | `NodeInfo[]` | Periodic status report of nodes (`signalStrength` 0–4 bars, `networkType`, battery %, CPU temperature, punch codes). |
 
@@ -124,7 +124,7 @@ You can also look up a single node's latest state synchronously at any time via 
 
 ### Signal Strength (`SignalStrength`)
 
-`signalStrength` on `NodeInfo`, `CellularLogPayload`, and `MeshtasticLogPayload` is a numeric `SignalStrength` enum (`0`–`4`, matching the number of lit signal bars):
+`signalStrength` on `NodeInfo`, `CellSignalInfo`, `CellularLogPayload`, and `MeshtasticLogPayload` is a numeric `SignalStrength` enum (`0`–`4`, matching the number of lit signal bars):
 
 - `SignalStrength.Disconnected` (`0`)
 - `SignalStrength.Weak` (`1`)
@@ -134,7 +134,7 @@ You can also look up a single node's latest state synchronously at any time via 
 
 ### Network Type (`NetworkType`)
 
-`networkType` on `NodeInfo` and `CellularLogPayload` (when known; omitted when disconnected, unrecognized, or wired) is one of:
+`networkType` on `NodeInfo` and `CellSignalInfo` (when known; omitted when disconnected, unrecognized, or wired) is one of:
 `'NbIotEcl0' | 'NbIotEcl1' | 'NbIotEcl2' | 'LteM' | 'Umts' | 'Lte' | 'Nr5g' | 'LoRa'`.
 
 ## Running the Example
