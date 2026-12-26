@@ -6,7 +6,7 @@ use meshtastic::protobufs::{MeshPacket, ServiceEnvelope};
 
 use super::types::{NodeInfo, SignalInfo};
 use crate::logs::SiPunchLog;
-use crate::meshtastic::{MeshtasticLog, MshMetrics, RssiSnr};
+use crate::meshtastic::{LoraSignalInfo, MeshtasticLog, MshMetrics};
 use yaroc_common::punch::SiPunch;
 
 /// Connection and radio signal state of a Meshtastic node.
@@ -18,7 +18,7 @@ enum MeshtasticState {
     /// Connected via a USB cable or over MQTT without LoRa transmission.
     OverWire,
     /// Connected over LoRa with RSSI and SNR metrics.
-    LoRa(RssiSnr),
+    LoRa(LoraSignalInfo),
 }
 
 /// Tracks the diagnostic status and accumulated station codes of a Meshtastic node.
@@ -67,7 +67,7 @@ impl MeshtasticNodeStatus {
     }
 
     /// Updates the RSSI and SNR details, marking the node as connected over LoRa.
-    pub fn update_rssi_snr(&mut self, rssi_snr: RssiSnr, now: DateTime<FixedOffset>) {
+    pub fn update_rssi_snr(&mut self, rssi_snr: LoraSignalInfo, now: DateTime<FixedOffset>) {
         self.state = MeshtasticState::LoRa(rssi_snr);
         self.last_update = Some(now);
     }
@@ -99,7 +99,7 @@ impl MeshtasticNodeStatus {
     pub(super) fn apply_punches(
         &mut self,
         punches: &[SiPunchLog],
-        rssi_snr: Option<RssiSnr>,
+        rssi_snr: Option<LoraSignalInfo>,
         now: DateTime<FixedOffset>,
     ) {
         for punch_log in punches {
@@ -188,20 +188,23 @@ mod tests {
     fn test_meshtastic_disconnect_and_reconnect_over_wire() {
         let mut status = MeshtasticNodeStatus::new("msh_node".to_string());
 
-        status.update_rssi_snr(RssiSnr::new(-90, 4.0, 0).unwrap(), Local::now().into());
+        status.update_rssi_snr(
+            LoraSignalInfo::new(-90, 4.0, 0).unwrap(),
+            Local::now().into(),
+        );
 
         let node_info = status.serialize();
         assert_matches!(node_info.signal_info, SignalInfo::Meshtastic(_));
         assert!(node_info.last_update.is_some());
 
         let last_update = node_info.last_update;
-        // Disconnect clears previous RssiSnr and leaves last_update unchanged
+        // Disconnect clears previous LoraSignalInfo and leaves last_update unchanged
         status.disconnect();
         let node_info_disconnected = status.serialize();
         assert_eq!(node_info_disconnected.signal_info, SignalInfo::Disconnected);
         assert_eq!(node_info_disconnected.last_update, last_update);
 
-        // Punch without RssiSnr reconnects as OverWire without resurrecting stale RssiSnr
+        // Punch without LoraSignalInfo reconnects as OverWire without resurrecting stale LoraSignalInfo
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03+01:00").unwrap();
         let punch = SiPunch::new_send_last_record(1715004, 47, time, 2);
         status.punch(&punch);
@@ -224,7 +227,7 @@ mod tests {
                 percent: 72,
             },
             host_info: host.clone(),
-            rssi_snr: RssiSnr::new(-95, 3.5, 1),
+            rssi_snr: LoraSignalInfo::new(-95, 3.5, 1),
             timestamp: now,
             latency: Duration::zero(),
         };

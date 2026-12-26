@@ -250,7 +250,7 @@ mod tests {
 
     #[test]
     fn test_convert_event_node_infos() {
-        use yaroc_receiver::meshtastic::RssiSnr as RssiSnrRs;
+        use yaroc_receiver::meshtastic::LoraSignalInfo as LoraSignalInfoRs;
 
         let ts = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
         let js_event = convert_event(EventRs::NodeInfos(vec![
@@ -270,7 +270,7 @@ mod tests {
             },
             NodeInfoRs {
                 name: "msh01".to_string(),
-                signal_info: SignalInfo::Meshtastic(RssiSnrRs::new(-110, -2.5, 1).unwrap()),
+                signal_info: SignalInfo::Meshtastic(LoraSignalInfoRs::new(-110, -2.5, 1).unwrap()),
                 battery_percentage: Some(75),
                 cpu_temperature: None,
                 codes: vec![],
@@ -352,7 +352,9 @@ mod tests {
     #[test]
     fn test_convert_event_meshtastic_log() {
         use meshtastic::protobufs::ServiceEnvelope;
-        use yaroc_receiver::meshtastic::{MeshtasticLog, MshMetrics, RssiSnr as RssiSnrRs};
+        use yaroc_receiver::meshtastic::{
+            LoraSignalInfo as LoraSignalInfoRs, MeshtasticLog, MshMetrics,
+        };
 
         let ts = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
         let msh_log = MeshtasticLog {
@@ -392,7 +394,7 @@ mod tests {
         assert!(!wired_obj.contains_key("signalInfo"));
 
         let lora_log = MeshtasticLog {
-            rssi_snr: Some(RssiSnrRs::new(-110, -2.5, 1).unwrap()),
+            rssi_snr: Some(LoraSignalInfoRs::new(-110, -2.5, 1).unwrap()),
             ..msh_log
         };
         let lora_event =
@@ -632,7 +634,9 @@ mod tests {
     #[test]
     fn test_meshtastic_timeout_emits_disconnected_meshtastic_log_once() {
         use meshtastic::protobufs::ServiceEnvelope;
-        use yaroc_receiver::meshtastic::{MeshtasticLog, MshMetrics, RssiSnr as RssiSnrRs};
+        use yaroc_receiver::meshtastic::{
+            LoraSignalInfo as LoraSignalInfoRs, MeshtasticLog, MshMetrics,
+        };
 
         let mac = MacAddress::Meshtastic(0xdead_beef);
         let ts = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
@@ -640,7 +644,7 @@ mod tests {
 
         let connected_node = || NodeInfoRs {
             name: "msh01".to_string(),
-            signal_info: SignalInfo::Meshtastic(RssiSnrRs::new(-100, 2.0, 0).unwrap()),
+            signal_info: SignalInfo::Meshtastic(LoraSignalInfoRs::new(-100, 2.0, 0).unwrap()),
             battery_percentage: Some(80),
             cpu_temperature: None,
             codes: vec![],
@@ -662,7 +666,7 @@ mod tests {
                 name: "msh01".to_string(),
                 mac_address: mac,
             },
-            rssi_snr: Some(RssiSnrRs::new(-100, 2.0, 0).unwrap()),
+            rssi_snr: Some(LoraSignalInfoRs::new(-100, 2.0, 0).unwrap()),
             timestamp: ts,
             latency: chrono::Duration::zero(),
         };
@@ -796,7 +800,9 @@ mod tests {
     #[test]
     fn test_multiple_timeouts_sorted_for_meshtastic_and_cellular() {
         use meshtastic::protobufs::ServiceEnvelope;
-        use yaroc_receiver::meshtastic::{MeshtasticLog, MshMetrics, RssiSnr as RssiSnrRs};
+        use yaroc_receiver::meshtastic::{
+            LoraSignalInfo as LoraSignalInfoRs, MeshtasticLog, MshMetrics,
+        };
 
         let ts = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
         let msh_hi = MacAddress::Meshtastic(0xfeed_beef);
@@ -819,7 +825,7 @@ mod tests {
                     name: name.to_string(),
                     mac_address: mac,
                 },
-                rssi_snr: Some(RssiSnrRs::new(-100, 2.0, 0).unwrap()),
+                rssi_snr: Some(LoraSignalInfoRs::new(-100, 2.0, 0).unwrap()),
                 timestamp: ts,
                 latency: chrono::Duration::zero(),
             };
@@ -827,7 +833,9 @@ mod tests {
                 |_| {
                     Some(NodeInfoRs {
                         name: name.to_string(),
-                        signal_info: SignalInfo::Meshtastic(RssiSnrRs::new(-100, 2.0, 0).unwrap()),
+                        signal_info: SignalInfo::Meshtastic(
+                            LoraSignalInfoRs::new(-100, 2.0, 0).unwrap(),
+                        ),
                         battery_percentage: Some(80),
                         cpu_temperature: None,
                         codes: vec![],
@@ -914,7 +922,7 @@ mod tests {
     #[test]
     fn test_empty_meshtastic_punches_updates_cache_from_envelope() {
         use meshtastic::protobufs::{MeshPacket, ServiceEnvelope};
-        use yaroc_receiver::meshtastic::RssiSnr as RssiSnrRs;
+        use yaroc_receiver::meshtastic::LoraSignalInfo as LoraSignalInfoRs;
 
         let mac = MacAddress::Meshtastic(0xdead_beef);
         let ts = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
@@ -933,7 +941,9 @@ mod tests {
             |m| {
                 (m == mac).then(|| NodeInfoRs {
                     name: "msh01".to_string(),
-                    signal_info: SignalInfo::Meshtastic(RssiSnrRs::new(-100, 2.0, 0).unwrap()),
+                    signal_info: SignalInfo::Meshtastic(
+                        LoraSignalInfoRs::new(-100, 2.0, 0).unwrap(),
+                    ),
                     battery_percentage: Some(80),
                     cpu_temperature: None,
                     codes: vec![],

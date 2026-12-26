@@ -10,7 +10,7 @@ use tokio::time::Instant;
 use crate::error::Error;
 use crate::logs::{CellularLogMessage, SiPunchLog};
 use crate::meshtastic::{
-    MeshtasticLog, POSITION_APP, PositionName, RssiSnr, SERIAL_APP, TELEMETRY_APP,
+    LoraSignalInfo, MeshtasticLog, POSITION_APP, PositionName, SERIAL_APP, TELEMETRY_APP,
     punches_from_mesh_packet,
 };
 use crate::mqtt::Message as MqttMessage;
@@ -296,7 +296,7 @@ impl FleetState {
         now: DateTime<FixedOffset>,
     ) -> crate::Result<Vec<SiPunchLog>> {
         let mac_address = MacAddress::Meshtastic(packet.from);
-        let rssi_snr = RssiSnr::from_mesh_packet(&packet);
+        let rssi_snr = LoraSignalInfo::from_mesh_packet(&packet);
         let punches = punches_from_mesh_packet(packet, now, &self.dns)?;
 
         let host_info = self.resolve(mac_address);
@@ -412,7 +412,7 @@ mod tests {
     use yaroc_common::punch::SiPunch;
     use yaroc_common::status::{SignalStrength, voltage_to_percent};
 
-    use crate::meshtastic::RssiSnr;
+    use crate::meshtastic::LoraSignalInfo;
     use crate::test_utils::decoded_service_envelope;
 
     #[tokio::test]
@@ -776,7 +776,7 @@ mod tests {
         );
         assert_eq!(
             node_infos[0].signal_info,
-            SignalInfo::Meshtastic(RssiSnr {
+            SignalInfo::Meshtastic(LoraSignalInfo {
                 rssi_dbm: -90,
                 snr: 4.5,
                 hop_count: 0,
@@ -811,7 +811,7 @@ mod tests {
         assert_eq!(node_infos[0].battery_percentage, Some(47));
         assert_eq!(
             node_infos[0].signal_info,
-            SignalInfo::Meshtastic(RssiSnr {
+            SignalInfo::Meshtastic(LoraSignalInfo {
                 rssi_dbm: -98,
                 snr: 4.0,
                 hop_count: 0,
@@ -875,7 +875,10 @@ mod tests {
 
         // This will insert the node and set the timeout key
         let status = state.msh_node_status(&host_info);
-        status.update_rssi_snr(RssiSnr::new(-90, 4.0, 0).unwrap(), Local::now().into());
+        status.update_rssi_snr(
+            LoraSignalInfo::new(-90, 4.0, 0).unwrap(),
+            Local::now().into(),
+        );
 
         let node_info = status.serialize();
         std::assert_matches!(node_info.signal_info, SignalInfo::Meshtastic(_));

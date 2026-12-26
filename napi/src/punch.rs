@@ -52,7 +52,7 @@ impl From<SiPunchLogRs> for SiPunchLog {
 mod tests {
     use super::*;
     use yaroc_receiver::logs::SiPunchLog as SiPunchLogRs;
-    use yaroc_receiver::meshtastic::RssiSnr as RssiSnrRs;
+    use yaroc_receiver::meshtastic::LoraSignalInfo as LoraSignalInfoRs;
     use yaroc_receiver::system_info::{HostInfo as HostInfoRs, MacAddress};
 
     #[test]
@@ -78,7 +78,7 @@ mod tests {
             punch,
             latency: chrono::Duration::milliseconds(250),
             host_info,
-            rssi_snr: Some(RssiSnrRs::new(-108, -2.5, 2).unwrap()),
+            rssi_snr: Some(LoraSignalInfoRs::new(-108, -2.5, 2).unwrap()),
         });
         let radio_json = serde_json::to_value(&with_radio).unwrap();
         assert_eq!(

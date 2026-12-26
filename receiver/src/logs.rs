@@ -3,7 +3,7 @@ use chrono::{DateTime, Duration};
 use femtopb::{EnumValue, Message};
 use std::fmt;
 
-use crate::meshtastic::RssiSnr;
+use crate::meshtastic::LoraSignalInfo;
 use crate::system_info::{HostInfo, MacAddress};
 use yaroc_common::error::Error;
 use yaroc_common::proto::status::Msg;
@@ -16,7 +16,7 @@ pub struct SiPunchLog {
     pub punch: SiPunch,
     pub latency: chrono::Duration,
     pub host_info: HostInfo,
-    pub rssi_snr: Option<RssiSnr>,
+    pub rssi_snr: Option<LoraSignalInfo>,
 }
 
 impl SiPunchLog {
@@ -287,7 +287,7 @@ mod test_logs {
             punch,
             latency: Duration::milliseconds(1230),
             host_info,
-            rssi_snr: Some(RssiSnr {
+            rssi_snr: Some(LoraSignalInfo {
                 rssi_dbm: -90,
                 snr: 4.5,
                 hop_count: 1,

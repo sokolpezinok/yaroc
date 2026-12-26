@@ -4,7 +4,7 @@ use chrono::{Duration, prelude::*};
 use pyo3::prelude::*;
 use yaroc_common::punch::{RawPunch, SiPunch as SiPunchRs};
 use yaroc_receiver::logs::SiPunchLog as SiPunchLogRs;
-use yaroc_receiver::meshtastic::RssiSnr;
+use yaroc_receiver::meshtastic::LoraSignalInfo;
 
 use crate::status::HostInfo;
 
@@ -53,7 +53,7 @@ pub struct SiPunchLog {
     pub latency: Duration,
     #[pyo3(get)]
     pub host_info: HostInfo,
-    rssi_snr: Option<RssiSnr>,
+    rssi_snr: Option<LoraSignalInfo>,
 }
 
 impl From<SiPunchLogRs> for SiPunchLog {

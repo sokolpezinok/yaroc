@@ -2,7 +2,7 @@ use chrono::{DateTime, FixedOffset};
 use meshtastic::protobufs::ServiceEnvelope;
 
 use crate::logs::{CellularLogMessage, SiPunchLog};
-use crate::meshtastic::{MeshtasticLog, RssiSnr};
+use crate::meshtastic::{LoraSignalInfo, MeshtasticLog};
 use yaroc_common::punch::SiPunch;
 use yaroc_common::status::{CellSignalInfo, SignalStrength};
 
@@ -16,7 +16,7 @@ pub enum SignalInfo {
     /// Connected via cellular network.
     Cell(CellSignalInfo),
     /// Connected via Meshtastic network.
-    Meshtastic(RssiSnr),
+    Meshtastic(LoraSignalInfo),
     /// Connected via a USB cable or over MQTT. No LoRa transmission involved.
     MeshtasticOverWire,
 }
@@ -108,7 +108,7 @@ mod tests {
             SignalStrength::Excellent
         );
 
-        let rssi_snr = RssiSnr::new(-90, 4.0, 0).unwrap();
+        let rssi_snr = LoraSignalInfo::new(-90, 4.0, 0).unwrap();
         assert_eq!(
             SignalInfo::Meshtastic(rssi_snr.clone()).signal_strength(),
             rssi_snr.signal_strength()

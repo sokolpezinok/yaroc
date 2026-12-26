@@ -22,7 +22,7 @@ pub const MESHTASTIC_MQTT_PREFIX: &str = "yar/2/e/";
 
 /// RSSI and SNR of a received LoRa packet.
 #[derive(Clone, Debug, PartialEq)]
-pub struct RssiSnr {
+pub struct LoraSignalInfo {
     /// Received Signal Strength Indicator, in dBm.
     pub rssi_dbm: i16,
     /// Signal-to-Noise Ratio.
@@ -33,8 +33,8 @@ pub struct RssiSnr {
     pub distance: Option<(f32, String)>,
 }
 
-impl RssiSnr {
-    /// Creates a new `RssiSnr` if the RSSI value is non-zero.
+impl LoraSignalInfo {
+    /// Creates a new `LoraSignalInfo` if the RSSI value is non-zero.
     ///
     /// Meshtastic devices report 0 RSSI for packets that they originate.
     pub fn new(rssi_dbm: i32, snr: f32, hop_count: u16) -> Option<Self> {
@@ -49,7 +49,7 @@ impl RssiSnr {
         }
     }
 
-    /// Creates a new `RssiSnr` from `MeshPacket` if the RSSI value is non-zero.
+    /// Creates a new `LoraSignalInfo` from `MeshPacket` if the RSSI value is non-zero.
     pub fn from_mesh_packet(packet: &MeshPacket) -> Option<Self> {
         let MeshPacket {
             rx_rssi,
@@ -59,10 +59,10 @@ impl RssiSnr {
             ..
         } = packet;
         let hop_count = hop_start.saturating_sub(*hop_limit) as u16;
-        RssiSnr::new(*rx_rssi, *rx_snr, hop_count)
+        LoraSignalInfo::new(*rx_rssi, *rx_snr, hop_count)
     }
 
-    /// Adds distance information to the `RssiSnr`.
+    /// Adds distance information to the `LoraSignalInfo`.
     pub fn add_distance(&mut self, dist_m: f32, name: &str) {
         self.distance = Some((dist_m, name.to_owned()));
     }
@@ -115,7 +115,7 @@ pub struct MeshtasticLog {
     /// Information about the host that sent the data.
     pub host_info: HostInfo,
     /// RSSI and SNR of the packet.
-    pub rssi_snr: Option<RssiSnr>,
+    pub rssi_snr: Option<LoraSignalInfo>,
     /// The timestamp of the data, according to the device.
     pub timestamp: DateTime<FixedOffset>,
     /// The latency of the message.
@@ -127,7 +127,7 @@ impl MeshtasticLog {
     pub fn signal_strength(&self) -> SignalStrength {
         self.rssi_snr
             .as_ref()
-            .map_or(SignalStrength::Excellent, RssiSnr::signal_strength)
+            .map_or(SignalStrength::Excellent, LoraSignalInfo::signal_strength)
     }
 
     /// Parse MeshtasticLog from a serialized ServiceEnvelope proto.
@@ -165,7 +165,7 @@ impl MeshtasticLog {
         dns: &HashMap<MacAddress, String>,
         recv_position: Option<PositionName>,
     ) -> crate::Result<Option<Self>> {
-        let rssi_snr = RssiSnr::from_mesh_packet(&packet);
+        let rssi_snr = LoraSignalInfo::from_mesh_packet(&packet);
         match packet {
             MeshPacket {
                 payload_variant: Some(PayloadVariant::Decoded(data)),
@@ -233,7 +233,7 @@ impl MeshtasticLog {
     fn parse_telemetry(
         telemetry: Telemetry,
         host_info: HostInfo,
-        rssi_snr: Option<RssiSnr>,
+        rssi_snr: Option<LoraSignalInfo>,
         now: DateTime<FixedOffset>,
     ) -> Option<Self> {
         let timestamp = Self::timestamp(telemetry.time, now.offset());
@@ -265,7 +265,7 @@ impl MeshtasticLog {
     fn parse_position(
         position: PositionProto,
         host_info: HostInfo,
-        mut rssi_snr: Option<RssiSnr>,
+        mut rssi_snr: Option<LoraSignalInfo>,
         now: DateTime<FixedOffset>,
         recv_position: Option<PositionName>,
     ) -> Option<Self> {
@@ -296,7 +296,7 @@ impl MeshtasticLog {
         data: Data,
         host_info: HostInfo,
         now: DateTime<FixedOffset>,
-        rssi_snr: Option<RssiSnr>,
+        rssi_snr: Option<LoraSignalInfo>,
         recv_position: Option<PositionName>,
     ) -> crate::Result<Option<Self>> {
         match data.portnum {
@@ -330,7 +330,7 @@ pub fn punches_from_mesh_packet(
     now: DateTime<FixedOffset>,
     dns: &HashMap<MacAddress, String>,
 ) -> crate::Result<Vec<SiPunchLog>> {
-    let rssi_snr = RssiSnr::from_mesh_packet(&packet);
+    let rssi_snr = LoraSignalInfo::from_mesh_packet(&packet);
     let MeshPacket {
         from,
         payload_variant,
@@ -407,7 +407,7 @@ impl fmt::Display for MeshtasticLog {
         }
         let millis = self.latency.num_milliseconds() as f64 / 1000.0;
         write!(f, ", latency {:4.2}s", millis)?;
-        if let Some(RssiSnr {
+        if let Some(LoraSignalInfo {
             rssi_dbm,
             snr,
             hop_count,
@@ -515,7 +515,7 @@ mod test_meshtastic {
                 elevation: 170,
                 timestamp,
             }),
-            rssi_snr: Some(RssiSnr {
+            rssi_snr: Some(LoraSignalInfo {
                 rssi_dbm: -80,
                 snr: 4.25,
                 hop_count: 3,
@@ -551,7 +551,7 @@ mod test_meshtastic {
 
         assert_eq!(
             log_message.rssi_snr,
-            Some(RssiSnr {
+            Some(LoraSignalInfo {
                 rssi_dbm: -98,
                 snr: 4.0,
                 hop_count: 0,
@@ -596,7 +596,7 @@ mod test_meshtastic {
 
         assert_eq!(
             log_message.rssi_snr,
-            Some(RssiSnr {
+            Some(LoraSignalInfo {
                 rssi_dbm: -98,
                 snr: 4.0,
                 hop_count: 0,
@@ -675,25 +675,25 @@ mod test_meshtastic {
     #[test]
     fn test_signal_strength() {
         use yaroc_common::status::SignalStrength;
-        let mut rssi_snr = RssiSnr::new(-90, 5.0, 0).unwrap();
+        let mut rssi_snr = LoraSignalInfo::new(-90, 5.0, 0).unwrap();
         assert_eq!(rssi_snr.signal_strength(), SignalStrength::Excellent);
 
-        rssi_snr = RssiSnr::new(-100, 0.0, 0).unwrap();
+        rssi_snr = LoraSignalInfo::new(-100, 0.0, 0).unwrap();
         assert_eq!(rssi_snr.signal_strength(), SignalStrength::Excellent);
 
-        rssi_snr = RssiSnr::new(-105, -5.0, 0).unwrap();
+        rssi_snr = LoraSignalInfo::new(-105, -5.0, 0).unwrap();
         assert_eq!(rssi_snr.signal_strength(), SignalStrength::Good);
 
-        rssi_snr = RssiSnr::new(-115, -5.0, 0).unwrap();
+        rssi_snr = LoraSignalInfo::new(-115, -5.0, 0).unwrap();
         assert_eq!(rssi_snr.signal_strength(), SignalStrength::Good);
 
-        rssi_snr = RssiSnr::new(-115, -10.0, 0).unwrap();
+        rssi_snr = LoraSignalInfo::new(-115, -10.0, 0).unwrap();
         assert_eq!(rssi_snr.signal_strength(), SignalStrength::Fair);
 
-        rssi_snr = RssiSnr::new(-125, -10.0, 0).unwrap();
+        rssi_snr = LoraSignalInfo::new(-125, -10.0, 0).unwrap();
         assert_eq!(rssi_snr.signal_strength(), SignalStrength::Fair);
 
-        rssi_snr = RssiSnr::new(-130, -20.0, 0).unwrap();
+        rssi_snr = LoraSignalInfo::new(-130, -20.0, 0).unwrap();
         assert_eq!(rssi_snr.signal_strength(), SignalStrength::Weak);
 
         let ts = DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
@@ -703,7 +703,7 @@ mod test_meshtastic {
                 percent: 80,
             },
             host_info: HostInfo::default(),
-            rssi_snr: Some(RssiSnr::new(-110, -2.5, 1).unwrap()),
+            rssi_snr: Some(LoraSignalInfo::new(-110, -2.5, 1).unwrap()),
             timestamp: ts,
             latency: Duration::zero(),
         };
@@ -748,7 +748,7 @@ mod test_meshtastic {
 
         assert_eq!(
             log_message.rssi_snr,
-            Some(RssiSnr {
+            Some(LoraSignalInfo {
                 rssi_dbm: -90,
                 snr: 5.0,
                 hop_count: 1,

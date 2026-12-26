@@ -4,7 +4,7 @@ use yaroc_common::status::{
     CellNetworkType as CellNetworkTypeRs, CellSignalInfo as CellSignalInfoRs,
     SignalStrength as SignalStrengthRs,
 };
-use yaroc_receiver::meshtastic::RssiSnr as RssiSnrRs;
+use yaroc_receiver::meshtastic::LoraSignalInfo as LoraSignalInfoRs;
 use yaroc_receiver::state::{NodeInfo as NodeInfoRs, SignalInfo as SignalInfoRs};
 use yaroc_receiver::system_info::HostInfo as HostInfoRs;
 
@@ -129,8 +129,8 @@ pub struct LoraSignalInfo {
     pub hop_count: u32,
 }
 
-impl From<&RssiSnrRs> for LoraSignalInfo {
-    fn from(rssi_snr: &RssiSnrRs) -> Self {
+impl From<&LoraSignalInfoRs> for LoraSignalInfo {
+    fn from(rssi_snr: &LoraSignalInfoRs) -> Self {
         Self {
             signal_strength: rssi_snr.signal_strength().into(),
             rssi_dbm: i32::from(rssi_snr.rssi_dbm),
@@ -340,7 +340,7 @@ mod tests {
         );
 
         let mesh = SignalInfo::from_signal_info(&SignalInfoRs::Meshtastic(
-            RssiSnrRs::new(-110, -2.5, 1).unwrap(),
+            LoraSignalInfoRs::new(-110, -2.5, 1).unwrap(),
         ))
         .unwrap();
         assert_eq!(
