@@ -51,17 +51,13 @@ impl From<SiPunchLogRs> for SiPunchLog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use yaroc_receiver::logs::SiPunchLog as SiPunchLogRs;
     use yaroc_receiver::meshtastic::LoraSignalInfo as LoraSignalInfoRs;
     use yaroc_receiver::system_info::{HostInfo as HostInfoRs, MacAddress};
 
     #[test]
     fn test_si_punch_log_omits_unset_and_serializes_populated_radio_metrics() {
         let ts = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
-        let host_info = HostInfoRs {
-            name: "spe01".to_string(),
-            mac_address: MacAddress::try_from("1234567890ab").unwrap(),
-        };
+        let host_info = HostInfoRs::new("spe01", MacAddress::default());
         let punch = SiPunchRs::new_send_last_record(1715004, 31, ts, 2);
 
         let without_radio = SiPunchLog::from(SiPunchLogRs {
