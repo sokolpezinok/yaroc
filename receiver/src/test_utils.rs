@@ -1,3 +1,4 @@
+use femtopb::Repeated;
 use meshtastic::protobufs::{
     Data, FromRadio, MeshPacket, PortNum, ServiceEnvelope, mesh_packet::PayloadVariant,
 };
@@ -5,10 +6,46 @@ use prost::Message;
 use std::fmt::Display;
 use tokio::sync::mpsc::Receiver;
 use tokio_stream::wrappers::ReceiverStream;
+use yaroc_common::proto::status::Msg;
+use yaroc_common::proto::{Disconnected, MiniCallHome, Punches, Status};
 
 use crate::si_uart::SportIdentMessage;
 use crate::system_info::MacAddress;
 use crate::usb_serial_manager::UsbSerialTrait;
+
+/// Encodes a `femtopb` message into a `Vec<u8>`.
+pub fn encode_pb<'a, M: femtopb::Message<'a>>(msg: M) -> Vec<u8> {
+    let mut buf = vec![0u8; msg.encoded_len()];
+    msg.encode(&mut buf.as_mut_slice()).unwrap();
+    buf
+}
+
+/// Encodes a `MiniCallHome` status message into protobuf bytes.
+pub fn mini_call_home_bytes(msg: MiniCallHome<'_>) -> Vec<u8> {
+    encode_pb(Status {
+        msg: Some(Msg::MiniCallHome(msg)),
+        ..Default::default()
+    })
+}
+
+/// Encodes a `Disconnected` status message into protobuf bytes.
+pub fn disconnected_bytes(client_name: &str) -> Vec<u8> {
+    encode_pb(Status {
+        msg: Some(Msg::Disconnected(Disconnected {
+            client_name,
+            ..Default::default()
+        })),
+        ..Default::default()
+    })
+}
+
+/// Encodes a slice of raw punches into a `Punches` protobuf payload.
+pub fn punches_bytes(punches: &[&[u8]]) -> Vec<u8> {
+    encode_pb(Punches {
+        punches: Repeated::from_slice(punches),
+        ..Default::default()
+    })
+}
 
 /// Encodes a `FromRadio` protobuf message into a Meshtastic stream packet with magic header `[0x94, 0xc3]`.
 pub fn encode_from_radio(msg: FromRadio) -> Vec<u8> {

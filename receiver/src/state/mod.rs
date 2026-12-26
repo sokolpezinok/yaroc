@@ -422,24 +422,57 @@ mod tests {
     use ::meshtastic::protobufs::telemetry::Variant;
     use ::meshtastic::protobufs::{Data, DeviceMetrics, PortNum, Telemetry};
     use chrono::Local;
-    use femtopb::{EnumValue, Message as _, Repeated};
-    use yaroc_common::proto::status::Msg;
-    use yaroc_common::proto::{MiniCallHome, Punches, Status, Timestamp};
+    use femtopb::EnumValue;
+    use yaroc_common::proto::{MiniCallHome, Timestamp};
     use yaroc_common::punch::SiPunch;
     use yaroc_common::status::{SignalStrength, voltage_to_percent};
 
     use crate::meshtastic::LoraSignalInfo;
-    use crate::test_utils::decoded_service_envelope;
+    use crate::test_utils::{
+        decoded_service_envelope, disconnected_bytes, encrypted_service_envelope,
+        mini_call_home_bytes, punches_bytes,
+    };
+
+    async fn next_node_infos(state: &mut FleetState) -> Vec<NodeInfo> {
+        let Event::NodeInfos(node_infos) =
+            tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
+                .await
+                .expect("expected Event::NodeInfos")
+        else {
+            panic!("Expected Event::NodeInfos");
+        };
+        node_infos
+    }
+
+    async fn assert_timed_out(
+        state: &mut FleetState,
+        expected_mac: MacAddress,
+        expected_name: &str,
+    ) {
+        let event = tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
+            .await
+            .expect("expected Event::NodeTimedOut");
+        std::assert_matches!(
+            event,
+            Event::NodeTimedOut {
+                mac_address,
+                ref name,
+            } if mac_address == expected_mac && name == expected_name
+        );
+    }
+
+    async fn assert_no_timer_event(state: &mut FleetState) {
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
+                .await
+                .is_err(),
+            "unexpected timer event"
+        );
+    }
 
     #[tokio::test]
     async fn test_wrong_punch() {
-        let punches_slice: &[&[u8]] = &[b"\x12\x43\xa7"];
-        let punches = Punches {
-            punches: Repeated::from_slice(punches_slice),
-            ..Default::default()
-        };
-        let mut buf = vec![0u8; punches.encoded_len()];
-        punches.encode(&mut buf.as_mut_slice()).unwrap();
+        let buf = punches_bytes(&[b"\x12\x43\xa7"]);
 
         let mut state = FleetState::default();
         let now = Local::now().into();
@@ -453,25 +486,19 @@ mod tests {
 
     #[tokio::test]
     async fn test_cellular_status() {
-        let timestamp = Timestamp {
-            millis_epoch: 1_706_523_131_124, // 2024-01-29T11:12:11.124+01:00
-            ..Default::default()
-        };
-        let status = Status {
-            msg: Some(Msg::MiniCallHome(MiniCallHome {
-                cpu_temperature: 47.0,
-                millivolts: 3847,
-                network_type: EnumValue::Known(yaroc_common::proto::CellNetworkType::LteM),
-                rsrp_dbm: -80,
-                signal_snr_cb: 120,
-                time: Some(timestamp),
+        let buffer = mini_call_home_bytes(MiniCallHome {
+            cpu_temperature: 47.0,
+            millivolts: 3847,
+            network_type: EnumValue::Known(yaroc_common::proto::CellNetworkType::LteM),
+            rsrp_dbm: -80,
+            signal_snr_cb: 120,
+            time: Some(Timestamp {
+                millis_epoch: 1_706_523_131_124, // 2024-01-29T11:12:11.124+01:00
                 ..Default::default()
-            })),
+            }),
             ..Default::default()
-        };
+        });
         let mut state = FleetState::new(vec![("spe01".to_owned(), MacAddress::default())]);
-        let mut buffer = vec![0u8; status.encoded_len()];
-        status.encode(&mut buffer.as_mut_slice()).unwrap();
         let tz = FixedOffset::east_opt(3600).unwrap();
         let now = Local::now().with_timezone(&tz);
         let log_message = state.status_update(&buffer, MacAddress::default(), now).unwrap();
@@ -500,20 +527,12 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn test_cellular_disconnect() {
-        use yaroc_common::proto::Disconnected;
-        let status = Status {
-            msg: Some(Msg::Disconnected(Disconnected {
-                client_name: "spe01",
-                ..Default::default()
-            })),
-            ..Default::default()
-        };
-        let mut state = FleetState::new(vec![("spe01".to_owned(), MacAddress::default())]);
+        let mac = MacAddress::default();
+        let mut state = FleetState::new(vec![("spe01".to_owned(), mac)]);
         let tz = FixedOffset::east_opt(3600).unwrap();
         let now = Local::now().with_timezone(&tz);
         // Pretend we were connected first
-        let status_node = state.cellular_node_status(MacAddress::default());
-        status_node.mqtt_connect_update(
+        state.cellular_node_status(mac).mqtt_connect_update(
             Some(yaroc_common::status::CellSignalInfo {
                 network_type: yaroc_common::status::CellNetworkType::Lte,
                 rsrp_dbm: -90,
@@ -522,26 +541,16 @@ mod tests {
             }),
             now,
         );
-        // Consume the initial new-node notification
-        let Event::NodeInfos(_) = state.next_timer_event().await else {
-            panic!("Expected Event::NodeInfos");
-        };
-        assert!(state.timeouts.has_pending(&MacAddress::default()));
+        next_node_infos(&mut state).await;
+        assert!(state.timeouts.has_pending(&mac));
 
-        let mut buffer = vec![0u8; status.encoded_len()];
-        status.encode(&mut buffer.as_mut_slice()).unwrap();
-        let log_message = state.status_update(&buffer, MacAddress::default(), now).unwrap();
+        let buffer = disconnected_bytes("spe01");
+        let log_message = state.status_update(&buffer, mac, now).unwrap();
         std::assert_matches!(log_message, CellularLogMessage::Disconnected { .. });
-        assert!(!state.timeouts.has_pending(&MacAddress::default()));
+        assert!(!state.timeouts.has_pending(&mac));
 
         // Disconnect should trigger NodeInfos immediately without waiting 60s
-        let Event::NodeInfos(node_infos) =
-            tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
-                .await
-                .expect("next_timer_event should trigger immediately on cellular disconnect")
-        else {
-            panic!("Expected Event::NodeInfos");
-        };
+        let node_infos = next_node_infos(&mut state).await;
         assert_eq!(node_infos.len(), 1);
         assert_eq!(
             node_infos[0].signal_info,
@@ -553,28 +562,19 @@ mod tests {
     async fn test_cellular_timeout() {
         let mac = MacAddress::Full(0x1234_5678_90ab);
         let mut state = FleetState::new(vec![("spe01".to_owned(), mac)])
-            .with_node_infos_interval(Duration::from_secs(600))
-            .with_cellular_timeout(Duration::from_secs(120));
+            .with_node_infos_interval(Duration::from_secs(600));
 
-        let status = Status {
-            msg: Some(Msg::MiniCallHome(MiniCallHome {
-                network_type: EnumValue::Known(yaroc_common::proto::CellNetworkType::LteM),
-                rsrp_dbm: -80,
-                signal_snr_cb: 120,
-                ..Default::default()
-            })),
+        let buffer = mini_call_home_bytes(MiniCallHome {
+            network_type: EnumValue::Known(yaroc_common::proto::CellNetworkType::LteM),
+            rsrp_dbm: -80,
+            signal_snr_cb: 120,
             ..Default::default()
-        };
-        let mut buffer = vec![0u8; status.encoded_len()];
-        status.encode(&mut buffer.as_mut_slice()).unwrap();
+        });
 
-        let now = Local::now().into();
-        state.status_update(&buffer, mac, now).unwrap();
+        let t1 = DateTime::parse_from_rfc3339("2026-06-19T10:00:00+01:00").unwrap();
+        state.status_update(&buffer, mac, t1).unwrap();
 
-        // Consume the initial new-node notification
-        let Event::NodeInfos(node_infos) = state.next_timer_event().await else {
-            panic!("Expected Event::NodeInfos");
-        };
+        let node_infos = next_node_infos(&mut state).await;
         assert_eq!(node_infos.len(), 1);
         std::assert_matches!(
             node_infos[0].signal_info,
@@ -583,14 +583,9 @@ mod tests {
 
         // Activity before the timeout expires should reset the timer
         tokio::time::advance(Duration::from_secs(80)).await;
-        state.status_update(&buffer, mac, now).unwrap();
+        state.status_update(&buffer, mac, t1).unwrap();
         tokio::time::advance(Duration::from_secs(80)).await;
-        assert!(
-            tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
-                .await
-                .is_err(),
-            "cellular node should not time out before cellular_timeout elapses since last update"
-        );
+        assert_no_timer_event(&mut state).await;
         std::assert_matches!(
             state.node_infos()[0].signal_info,
             SignalInfo::Cellular(CellularState::Cell(_))
@@ -598,32 +593,18 @@ mod tests {
 
         // Advancing past the remaining timeout should emit NodeTimedOut then NodeInfos
         tokio::time::advance(Duration::from_secs(40)).await;
-        let event = tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
-            .await
-            .expect("next_timer_event should trigger on cellular timeout");
-        std::assert_matches!(
-            event,
-            Event::NodeTimedOut {
-                mac_address,
-                ref name,
-            } if mac_address == mac && name == "spe01"
-        );
-        let Event::NodeInfos(node_infos) =
-            tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
-                .await
-                .expect("next_timer_event should emit NodeInfos right after NodeTimedOut")
-        else {
-            panic!("Expected Event::NodeInfos");
-        };
+        assert_timed_out(&mut state, mac, "spe01").await;
+        let node_infos = next_node_infos(&mut state).await;
         assert_eq!(node_infos.len(), 1);
         assert_eq!(
             node_infos[0].signal_info,
             SignalInfo::Cellular(CellularState::Disconnected)
         );
+        assert_eq!(node_infos[0].last_update, Some(t1));
         assert!(!state.timeouts.has_pending(&mac));
 
         // Reconnecting after timeout should re-arm the timeout
-        state.status_update(&buffer, mac, now).unwrap();
+        state.status_update(&buffer, mac, t1).unwrap();
         std::assert_matches!(
             state.node_infos()[0].signal_info,
             SignalInfo::Cellular(CellularState::Cell(_))
@@ -631,23 +612,8 @@ mod tests {
         assert!(state.timeouts.has_pending(&mac));
 
         tokio::time::advance(Duration::from_secs(121)).await;
-        let event = tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
-            .await
-            .expect("next_timer_event should trigger again after reconnect timeout");
-        std::assert_matches!(
-            event,
-            Event::NodeTimedOut {
-                mac_address,
-                ref name,
-            } if mac_address == mac && name == "spe01"
-        );
-        let Event::NodeInfos(node_infos) =
-            tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
-                .await
-                .expect("next_timer_event should emit NodeInfos right after reconnect timeout")
-        else {
-            panic!("Expected Event::NodeInfos");
-        };
+        assert_timed_out(&mut state, mac, "spe01").await;
+        let node_infos = next_node_infos(&mut state).await;
         assert_eq!(node_infos.len(), 1);
         assert_eq!(
             node_infos[0].signal_info,
@@ -659,28 +625,19 @@ mod tests {
     async fn test_cellular_status_without_signal_info() {
         let mac = MacAddress::default();
         let mut state = FleetState::new(vec![("spe01".to_owned(), mac)])
-            .with_node_infos_interval(Duration::from_secs(600))
-            .with_cellular_timeout(Duration::from_secs(120));
+            .with_node_infos_interval(Duration::from_secs(600));
         let tz = FixedOffset::east_opt(3600).unwrap();
         let t1 = DateTime::parse_from_rfc3339("2026-06-19T10:00:00+01:00").unwrap();
         let t2 = DateTime::parse_from_rfc3339("2026-06-19T10:01:00+01:00").unwrap();
 
         // Non-cellular / unattached MiniCallHome marks node connected without signal info
-        let status_no_sig = Status {
-            msg: Some(Msg::MiniCallHome(MiniCallHome {
-                cpu_temperature: 44.5,
-                ..Default::default()
-            })),
+        let buf = mini_call_home_bytes(MiniCallHome {
+            cpu_temperature: 44.5,
             ..Default::default()
-        };
-        let mut buf = vec![0u8; status_no_sig.encoded_len()];
-        status_no_sig.encode(&mut buf.as_mut_slice()).unwrap();
+        });
         state.status_update(&buf, mac, t1).unwrap();
 
-        // Consume the initial new-node notification
-        let Event::NodeInfos(node_infos) = state.next_timer_event().await else {
-            panic!("Expected Event::NodeInfos");
-        };
+        let node_infos = next_node_infos(&mut state).await;
         assert_eq!(node_infos[0].last_update, Some(t1));
         assert_eq!(
             node_infos[0].signal_info,
@@ -714,23 +671,8 @@ mod tests {
 
         // A signal-less connected node still times out to Disconnected
         tokio::time::advance(Duration::from_secs(121)).await;
-        let event = tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
-            .await
-            .expect("next_timer_event should trigger on timeout for signal-less node");
-        std::assert_matches!(
-            event,
-            Event::NodeTimedOut {
-                mac_address,
-                ref name,
-            } if mac_address == mac && name == "spe01"
-        );
-        let Event::NodeInfos(node_infos) =
-            tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
-                .await
-                .expect("next_timer_event should emit NodeInfos right after NodeTimedOut")
-        else {
-            panic!("Expected Event::NodeInfos");
-        };
+        assert_timed_out(&mut state, mac, "spe01").await;
+        let node_infos = next_node_infos(&mut state).await;
         assert_eq!(
             node_infos[0].signal_info,
             SignalInfo::Cellular(CellularState::Disconnected)
@@ -738,14 +680,7 @@ mod tests {
 
         // Receiving a punch reconnects the node as Connected even without a MiniCallHome
         let punch = SiPunch::new_send_last_record(1715004, 47, t2, 2).raw;
-        let punches_slice: &[&[u8]] = &[&punch];
-        let punches = Punches {
-            punches: Repeated::from_slice(punches_slice),
-            ..Default::default()
-        };
-        let mut punch_buf = vec![0u8; punches.encoded_len()];
-        punches.encode(&mut punch_buf.as_mut_slice()).unwrap();
-        state.punches(&punch_buf, mac, now).unwrap();
+        state.punches(&punches_bytes(&[&punch]), mac, now).unwrap();
 
         let node_infos = state.node_infos();
         assert_eq!(
@@ -760,24 +695,18 @@ mod tests {
         let mut state = FleetState::default().with_timezone(finland_tz);
 
         // 1. Test CellularStatus message conversion
-        let timestamp = Timestamp {
-            millis_epoch: 1_706_523_131_124, // 2024-01-29T11:12:11.124+01:00
-            ..Default::default()
-        };
-        let status = Status {
-            msg: Some(Msg::MiniCallHome(MiniCallHome {
-                cpu_temperature: 47.0,
-                millivolts: 3847,
-                network_type: EnumValue::Known(yaroc_common::proto::CellNetworkType::LteM),
-                rsrp_dbm: -80,
-                signal_snr_cb: 120,
-                time: Some(timestamp),
+        let buffer = mini_call_home_bytes(MiniCallHome {
+            cpu_temperature: 47.0,
+            millivolts: 3847,
+            network_type: EnumValue::Known(yaroc_common::proto::CellNetworkType::LteM),
+            rsrp_dbm: -80,
+            signal_snr_cb: 120,
+            time: Some(Timestamp {
+                millis_epoch: 1_706_523_131_124, // 2024-01-29T11:12:11.124+01:00
                 ..Default::default()
-            })),
+            }),
             ..Default::default()
-        };
-        let mut buffer = vec![0u8; status.encoded_len()];
-        status.encode(&mut buffer.as_mut_slice()).unwrap();
+        });
 
         let server_now = Local::now();
         let msg = MqttMessage::CellularStatus(MacAddress::default(), server_now, buffer);
@@ -797,15 +726,7 @@ mod tests {
         // 2. Test Punches message conversion
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.793+01:00").unwrap();
         let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
-        let punches_slice: &[&[u8]] = &[&punch];
-        let punches = Punches {
-            punches: Repeated::from_slice(punches_slice),
-            ..Default::default()
-        };
-        let mut buf = vec![0u8; punches.encoded_len()];
-        punches.encode(&mut buf.as_mut_slice()).unwrap();
-
-        let msg = MqttMessage::Punches(MacAddress::default(), server_now, buf);
+        let msg = MqttMessage::Punches(MacAddress::default(), server_now, punches_bytes(&[&punch]));
         let event = state.process_mqtt_message(msg).unwrap();
         if let Some(Event::SiPunches(punch_logs)) = event {
             assert_eq!(punch_logs.len(), 1);
@@ -819,19 +740,14 @@ mod tests {
     #[tokio::test]
     async fn test_default_timezone_preserves_incoming_local_offset() {
         let mut state = FleetState::default();
-        let status = Status {
-            msg: Some(Msg::MiniCallHome(MiniCallHome {
-                cpu_temperature: 47.0,
-                time: Some(Timestamp {
-                    millis_epoch: 1_706_523_131_000,
-                    ..Default::default()
-                }),
+        let buffer = mini_call_home_bytes(MiniCallHome {
+            cpu_temperature: 47.0,
+            time: Some(Timestamp {
+                millis_epoch: 1_706_523_131_000,
                 ..Default::default()
-            })),
+            }),
             ..Default::default()
-        };
-        let mut buffer = vec![0u8; status.encoded_len()];
-        status.encode(&mut buffer.as_mut_slice()).unwrap();
+        });
 
         for rfc3339 in ["2026-01-15T12:00:00Z", "2026-07-15T12:00:00Z"] {
             let local_now = DateTime::parse_from_rfc3339(rfc3339).unwrap().with_timezone(&Local);
@@ -974,8 +890,9 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn test_meshtastic_timeout() {
-        let mut state = FleetState::default().with_meshtastic_timeout(Duration::from_secs(600));
-        let host_info = HostInfo::new("msh_node", MacAddress::Meshtastic(0x1234));
+        let mut state = FleetState::default();
+        let mac = MacAddress::Meshtastic(0x1234);
+        let host_info = HostInfo::new("msh_node", mac);
 
         // This will insert the node and set the timeout key
         let status = state.msh_node_status(&host_info);
@@ -990,26 +907,15 @@ mod tests {
             SignalInfo::Meshtastic(MeshtasticState::LoRa(_))
         );
 
-        // Consume the new_node notification
-        let Event::NodeInfos(_) = state.next_timer_event().await else {
-            panic!("Expected Event::NodeInfos");
-        };
+        next_node_infos(&mut state).await;
 
         // Advance Tokio's virtual clock by the timeout duration (plus margin)
         tokio::time::advance(Duration::from_secs(601)).await;
 
         // next_timer_event emits NodeTimedOut then a single NodeInfos (even though
         // node_infos_interval also elapsed during the 601s advance)
-        std::assert_matches!(
-            state.next_timer_event().await,
-            Event::NodeTimedOut {
-                mac_address,
-                ref name,
-            } if mac_address == MacAddress::Meshtastic(0x1234) && name == "msh_node"
-        );
-        let Event::NodeInfos(node_infos) = state.next_timer_event().await else {
-            panic!("Expected Event::NodeInfos");
-        };
+        assert_timed_out(&mut state, mac, "msh_node").await;
+        let node_infos = next_node_infos(&mut state).await;
 
         assert_eq!(node_infos.len(), 1);
         assert_eq!(
@@ -1018,42 +924,20 @@ mod tests {
         );
 
         // No duplicate NodeInfos should be pending immediately after
-        assert!(
-            tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
-                .await
-                .is_err(),
-            "should not emit a duplicate NodeInfos when timeout and interval coincide"
-        );
+        assert_no_timer_event(&mut state).await;
     }
 
     #[tokio::test(start_paused = true)]
     async fn test_cellular_disconnect_unknown_node_does_not_arm_timeout() {
-        use yaroc_common::proto::Disconnected;
         let mac = MacAddress::Full(0x1234_5678_90ab);
-        let mut state = FleetState::new(vec![("spe01".to_owned(), mac)])
-            .with_node_infos_interval(Duration::from_secs(600));
+        let mut state = FleetState::new(vec![("spe01".to_owned(), mac)]);
 
-        let status = Status {
-            msg: Some(Msg::Disconnected(Disconnected {
-                client_name: "spe01",
-                ..Default::default()
-            })),
-            ..Default::default()
-        };
-        let mut buf = vec![0u8; status.encoded_len()];
-        status.encode(&mut buf.as_mut_slice()).unwrap();
-
+        let buf = disconnected_bytes("spe01");
         let now = Local::now().into();
         state.status_update(&buf, mac, now).unwrap();
         assert!(!state.timeouts.has_pending(&mac));
 
-        let Event::NodeInfos(node_infos) =
-            tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
-                .await
-                .expect("next_timer_event should trigger immediately")
-        else {
-            panic!("Expected Event::NodeInfos");
-        };
+        let node_infos = next_node_infos(&mut state).await;
         assert_eq!(node_infos.len(), 1);
         assert_eq!(
             node_infos[0].signal_info,
@@ -1061,61 +945,7 @@ mod tests {
         );
         assert_eq!(node_infos[0].last_update, None);
 
-        // No duplicate notification should be pending
-        assert!(
-            tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
-                .await
-                .is_err()
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn test_cellular_timeout_preserves_last_update() {
-        let mac = MacAddress::Full(0x1234_5678_90ab);
-        let tz = FixedOffset::east_opt(5 * 3600 + 1800).unwrap();
-        let mut state = FleetState::new(vec![("spe01".to_owned(), mac)])
-            .with_node_infos_interval(Duration::from_secs(600))
-            .with_cellular_timeout(Duration::from_secs(120))
-            .with_timezone(tz);
-
-        let status = Status {
-            msg: Some(Msg::MiniCallHome(MiniCallHome {
-                cpu_temperature: 45.0,
-                ..Default::default()
-            })),
-            ..Default::default()
-        };
-        let mut buf = vec![0u8; status.encoded_len()];
-        status.encode(&mut buf.as_mut_slice()).unwrap();
-
-        let t1 = DateTime::parse_from_rfc3339("2026-06-19T10:00:00+05:30").unwrap();
-        state.status_update(&buf, mac, t1).unwrap();
-        let Event::NodeInfos(_) = state.next_timer_event().await else {
-            panic!("Expected Event::NodeInfos");
-        };
-
-        tokio::time::advance(Duration::from_secs(121)).await;
-        std::assert_matches!(
-            tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
-                .await
-                .expect("next_timer_event should trigger on cellular timeout"),
-            Event::NodeTimedOut {
-                mac_address,
-                ref name,
-            } if mac_address == mac && name == "spe01"
-        );
-        let Event::NodeInfos(node_infos) =
-            tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
-                .await
-                .expect("next_timer_event should emit NodeInfos right after NodeTimedOut")
-        else {
-            panic!("Expected Event::NodeInfos");
-        };
-        assert_eq!(
-            node_infos[0].signal_info,
-            SignalInfo::Cellular(CellularState::Disconnected)
-        );
-        assert_eq!(node_infos[0].last_update, Some(t1));
+        assert_no_timer_event(&mut state).await;
     }
 
     #[test]
@@ -1134,14 +964,7 @@ mod tests {
                 .is_none()
         );
 
-        let encrypted_envelope = ServiceEnvelope {
-            packet: Some(MeshPacket {
-                from: 0xdeadbeef,
-                payload_variant: Some(PayloadVariant::Encrypted(vec![1, 2, 3])),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
+        let encrypted_envelope = encrypted_service_envelope(0xdeadbeef, vec![1, 2, 3], "");
         assert!(
             state
                 .process_mesh_packet(encrypted_envelope, MacAddress::default(), now)
