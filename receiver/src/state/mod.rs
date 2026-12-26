@@ -118,10 +118,6 @@ impl FleetState {
     }
 
     /// Processes an incoming MQTT message and returns a parsed system event, if applicable.
-    ///
-    /// # Arguments
-    ///
-    /// * `mqtt_message` - The MQTT message wrapper.
     pub fn process_mqtt_message(
         &mut self,
         mqtt_message: MqttMessage,
@@ -145,11 +141,6 @@ impl FleetState {
     }
 
     /// Processes a `ServiceEnvelope` received from a Meshtastic mesh node.
-    ///
-    /// # Arguments
-    ///
-    /// * `service_envelope` - The service envelope wrapper around the mesh packet.
-    /// * `recv_mac_address` - The local receiver node's MAC address.
     pub fn process_mesh_packet(
         &mut self,
         service_envelope: ServiceEnvelope,
@@ -179,12 +170,6 @@ impl FleetState {
     }
 
     /// Parses cellular Status messages, updating target connection and power levels.
-    ///
-    /// # Arguments
-    ///
-    /// * `payload` - Raw protobuf payload of the Status.
-    /// * `mac_address` - MAC address of the source device.
-    /// * `now` - Server receive time.
     fn status_update(
         &mut self,
         payload: &[u8],
@@ -192,12 +177,9 @@ impl FleetState {
         now: DateTime<FixedOffset>,
     ) -> crate::Result<CellularLogMessage> {
         let host_info = self.resolve(mac_address);
-        let log_message = cellular::decode_status(payload, host_info.clone(), now)?;
+        let log_message = cellular::decode_status(payload, host_info, now)?;
         if matches!(log_message, CellularLogMessage::Disconnected { .. }) {
-            let status = self.cellular_statuses.entry(mac_address).or_insert_with(|| {
-                info!("New cellular node discovered: {}", host_info.name);
-                CellularNodeStatus::new(host_info)
-            });
+            let status = self.get_or_insert_cellular(mac_address, false);
             status.apply_log(&log_message, now);
             self.timeouts.cancel(&mac_address);
             self.node_infos_notify.notify_one();
@@ -208,12 +190,6 @@ impl FleetState {
     }
 
     /// Parses cellular Punches messages, updating local punch caches and status.
-    ///
-    /// # Arguments
-    ///
-    /// * `payload` - Raw protobuf payload of the punches.
-    /// * `mac_address` - MAC address of the source device.
-    /// * `now` - Current system time when processed.
     fn punches(
         &mut self,
         payload: &[u8],
@@ -400,16 +376,27 @@ impl FleetState {
         status
     }
 
+    /// Retrieves or inserts a cellular status tracker, optionally arming its timeout.
+    fn get_or_insert_cellular(
+        &mut self,
+        mac_addr: MacAddress,
+        arm_timeout: bool,
+    ) -> &mut CellularNodeStatus {
+        let status = self.cellular_statuses.entry(mac_addr).or_insert_with(|| {
+            let name = self.dns.get(&mac_addr).map_or("Unknown", String::as_str);
+            info!("New cellular node discovered: {name}");
+            self.node_infos_notify.notify_one();
+            CellularNodeStatus::new(HostInfo::new(name, mac_addr))
+        });
+        if arm_timeout {
+            self.timeouts.arm_or_reset(mac_addr, self.cellular_timeout);
+        }
+        status
+    }
+
     /// Retrieves or inserts a cellular status tracker for the given MAC address.
     fn cellular_node_status(&mut self, mac_addr: MacAddress) -> &mut CellularNodeStatus {
-        let host_info = self.resolve(mac_addr);
-        let status = self.cellular_statuses.entry(mac_addr).or_insert_with(|| {
-            info!("New cellular node discovered: {}", host_info.name);
-            self.node_infos_notify.notify_one();
-            CellularNodeStatus::new(host_info)
-        });
-        self.timeouts.arm_or_reset(mac_addr, self.cellular_timeout);
-        status
+        self.get_or_insert_cellular(mac_addr, true)
     }
 }
 
@@ -470,6 +457,35 @@ mod tests {
         );
     }
 
+    fn sample_mini_call_home_bytes() -> Vec<u8> {
+        mini_call_home_bytes(MiniCallHome {
+            cpu_temperature: 47.0,
+            millivolts: 3847,
+            network_type: EnumValue::Known(yaroc_common::proto::CellNetworkType::LteM),
+            rsrp_dbm: -80,
+            signal_snr_cb: 120,
+            time: Some(Timestamp {
+                millis_epoch: 1_706_523_131_124, // 2024-01-29T11:12:11.124+01:00
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    }
+
+    fn meshtastic_envelope_bytes(
+        from: u32,
+        portnum: PortNum,
+        payload: Vec<u8>,
+        rx_rssi: i32,
+        rx_snr: f32,
+    ) -> Vec<u8> {
+        let mut envelope = decoded_service_envelope(from, portnum, payload, "");
+        let packet = envelope.packet.as_mut().unwrap();
+        packet.rx_rssi = rx_rssi;
+        packet.rx_snr = rx_snr;
+        envelope.encode_to_vec()
+    }
+
     #[tokio::test]
     async fn test_wrong_punch() {
         let buf = punches_bytes(&[b"\x12\x43\xa7"]);
@@ -486,18 +502,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_cellular_status() {
-        let buffer = mini_call_home_bytes(MiniCallHome {
-            cpu_temperature: 47.0,
-            millivolts: 3847,
-            network_type: EnumValue::Known(yaroc_common::proto::CellNetworkType::LteM),
-            rsrp_dbm: -80,
-            signal_snr_cb: 120,
-            time: Some(Timestamp {
-                millis_epoch: 1_706_523_131_124, // 2024-01-29T11:12:11.124+01:00
-                ..Default::default()
-            }),
-            ..Default::default()
-        });
+        let buffer = sample_mini_call_home_bytes();
         let mut state = FleetState::new(vec![("spe01".to_owned(), MacAddress::default())]);
         let tz = FixedOffset::east_opt(3600).unwrap();
         let now = Local::now().with_timezone(&tz);
@@ -695,18 +700,7 @@ mod tests {
         let mut state = FleetState::default().with_timezone(finland_tz);
 
         // 1. Test CellularStatus message conversion
-        let buffer = mini_call_home_bytes(MiniCallHome {
-            cpu_temperature: 47.0,
-            millivolts: 3847,
-            network_type: EnumValue::Known(yaroc_common::proto::CellNetworkType::LteM),
-            rsrp_dbm: -80,
-            signal_snr_cb: 120,
-            time: Some(Timestamp {
-                millis_epoch: 1_706_523_131_124, // 2024-01-29T11:12:11.124+01:00
-                ..Default::default()
-            }),
-            ..Default::default()
-        });
+        let buffer = sample_mini_call_home_bytes();
 
         let server_now = Local::now();
         let msg = MqttMessage::CellularStatus(MacAddress::default(), server_now, buffer);
@@ -769,11 +763,8 @@ mod tests {
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03+01:00").unwrap();
         let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
 
-        let mut envelope =
-            decoded_service_envelope(0xdeadbeef, PortNum::SerialApp, punch.to_vec(), "");
-        envelope.packet.as_mut().unwrap().rx_rssi = -90;
-        envelope.packet.as_mut().unwrap().rx_snr = 4.5;
-        let message = envelope.encode_to_vec();
+        let message =
+            meshtastic_envelope_bytes(0xdeadbeef, PortNum::SerialApp, punch.to_vec(), -90, 4.5);
 
         let mut state = FleetState::default();
         let (punch_logs, _) =
@@ -812,12 +803,13 @@ mod tests {
                 ..Default::default()
             })),
         };
-        let mut envelope1 =
-            decoded_service_envelope(0, PortNum::TelemetryApp, telemetry.encode_to_vec(), "");
-        let packet = envelope1.packet.as_mut().unwrap();
-        packet.rx_rssi = -98;
-        packet.rx_snr = 4.0;
-        let message = envelope1.encode_to_vec();
+        let message = meshtastic_envelope_bytes(
+            0,
+            PortNum::TelemetryApp,
+            telemetry.encode_to_vec(),
+            -98,
+            4.0,
+        );
 
         let mut state = FleetState::default();
         state
