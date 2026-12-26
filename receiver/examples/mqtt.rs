@@ -78,6 +78,9 @@ async fn main() {
                 Event::NodeInfos(node_infos) => {
                     info!("{node_infos:?}");
                 }
+                Event::NodeTimedOut { mac_address, name } => {
+                    info!("Node timed out: {name} ({mac_address})");
+                }
                 Event::DeviceEvent { added, device } => {
                     info!("Device event: added={added}, device={device}");
                 }

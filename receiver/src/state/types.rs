@@ -5,6 +5,7 @@ use super::cellular::CellularState;
 use super::meshtastic::MeshtasticState;
 use crate::logs::{CellularLogMessage, SiPunchLog};
 use crate::meshtastic::MeshtasticLog;
+use crate::system_info::MacAddress;
 use yaroc_common::punch::SiPunch;
 use yaroc_common::status::SignalStrength;
 
@@ -61,6 +62,13 @@ pub enum Event {
     MeshtasticLog(MeshtasticLog, Box<ServiceEnvelope>),
     /// A collective update of the statuses of all nodes.
     NodeInfos(Vec<NodeInfo>),
+    /// A node exceeded its inactivity timeout and was marked disconnected.
+    NodeTimedOut {
+        /// The MAC address of the timed-out node.
+        mac_address: MacAddress,
+        /// The resolved name of the timed-out node.
+        name: String,
+    },
     /// A local serial or USB device change event.
     DeviceEvent {
         /// True if the device was connected; false if disconnected.

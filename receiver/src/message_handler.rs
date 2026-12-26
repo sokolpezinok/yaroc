@@ -100,8 +100,9 @@ impl MessageHandler {
     /// Returns the next processed event from the active event sources.
     ///
     /// This function asynchronously polls multiple message streams (MQTT background tasks, Meshtastic
-    /// packet receiver stream, SportIdent event stream, and node info publication interval)
-    /// using `tokio::select!`. It returns the first successfully decoded and processed `Event`.
+    /// packet receiver stream, SportIdent event stream, node inactivity timeouts, and node info
+    /// publication interval) using `tokio::select!`. It returns the first successfully decoded and
+    /// processed `Event`.
     ///
     /// # Errors
     ///
@@ -129,8 +130,8 @@ impl MessageHandler {
                 Some(si_msg) = self.si_streams.next(), if !self.si_streams.is_empty() => {
                     return Ok(self.process_si_message(si_msg));
                 }
-                node_infos = self.fleet_state.publish_node_infos() => {
-                    return Ok(Event::NodeInfos(node_infos));
+                event = self.fleet_state.next_timer_event() => {
+                    return Ok(event);
                 }
                 else => {
                     error!("Channel closed unexpectedly, this is a bug and it shouldn't happen.");

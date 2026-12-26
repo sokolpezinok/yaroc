@@ -56,9 +56,9 @@ pub enum Event {
     DeviceEvnt { added: bool, device: String },
 }
 
-impl From<EventRs> for Event {
-    fn from(message: EventRs) -> Self {
-        match message {
+impl Event {
+    fn from_rs(message: EventRs) -> Option<Self> {
+        Some(match message {
             EventRs::CellularLog(cellular_log) => Event::CellularLog(cellular_log.into()),
             EventRs::SiPunches(si_punch_logs) => {
                 Event::SiPunchLogs(si_punch_logs.into_iter().map(SiPunchLog::from).collect())
@@ -76,8 +76,9 @@ impl From<EventRs> for Event {
             EventRs::NodeInfos(node_infos) => {
                 Event::NodeInfos(node_infos.into_iter().map(From::from).collect())
             }
+            EventRs::NodeTimedOut { .. } => return None,
             EventRs::DeviceEvent { added, device } => Event::DeviceEvnt { added, device },
-        }
+        })
     }
 }
 
@@ -146,9 +147,15 @@ impl MessageHandler {
         let inner = self.inner.clone();
         crate::python::run_on_tokio(async move {
             let mut handler = inner.lock().await;
-            let message =
-                handler.next_event().await.map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
-            Ok(message.into())
+            loop {
+                let message = handler
+                    .next_event()
+                    .await
+                    .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+                if let Some(event) = Event::from_rs(message) {
+                    return Ok(event);
+                }
+            }
         })
         .await
     }

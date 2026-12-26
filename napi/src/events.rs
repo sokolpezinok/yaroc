@@ -64,7 +64,7 @@ fn convert_event(event: EventRs) -> Option<YarocEvent> {
         EventRs::NodeInfos(node_infos) => Some(YarocEvent::NodeInfos(
             node_infos.into_iter().map(NodeInfo::from).collect(),
         )),
-        EventRs::DeviceEvent { .. } => None,
+        EventRs::NodeTimedOut { .. } | EventRs::DeviceEvent { .. } => None,
     }
 }
 
@@ -77,7 +77,10 @@ fn event_mac_address(event: &EventRs) -> Option<MacAddress> {
             .first()
             .map(|p| p.host_info.mac_address)
             .or_else(|| envelope.packet.as_ref().map(|p| MacAddress::Meshtastic(p.from))),
-        EventRs::NodeInfos(_) | EventRs::SiPunch(_) | EventRs::DeviceEvent { .. } => None,
+        EventRs::NodeInfos(_)
+        | EventRs::NodeTimedOut { .. }
+        | EventRs::SiPunch(_)
+        | EventRs::DeviceEvent { .. } => None,
     }
 }
 
