@@ -211,19 +211,6 @@ pub enum SignalInfo {
     Meshtastic { info: MeshtasticSignalInfo },
 }
 
-impl SignalInfo {
-    pub(crate) fn is_disconnected(&self) -> bool {
-        matches!(
-            self,
-            Self::Cellular {
-                info: CellularSignalInfo::Disconnected
-            } | Self::Meshtastic {
-                info: MeshtasticSignalInfo::Disconnected
-            }
-        )
-    }
-}
-
 impl From<&SignalInfoRs> for SignalInfo {
     fn from(signal_info: &SignalInfoRs) -> Self {
         match signal_info {
@@ -371,7 +358,6 @@ mod tests {
     #[test]
     fn test_signal_info_conversions_and_serialization() {
         let cell_disc = SignalInfo::from(&SignalInfoRs::Cellular(CellularStateRs::Disconnected));
-        assert!(cell_disc.is_disconnected());
         assert_eq!(
             serde_json::to_value(&cell_disc).unwrap(),
             serde_json::json!({
@@ -381,7 +367,6 @@ mod tests {
         );
 
         let cell_conn = SignalInfo::from(&SignalInfoRs::Cellular(CellularStateRs::Connected));
-        assert!(!cell_conn.is_disconnected());
         assert_eq!(
             serde_json::to_value(&cell_conn).unwrap(),
             serde_json::json!({
@@ -391,7 +376,6 @@ mod tests {
         );
 
         let msh_disc = SignalInfo::from(&SignalInfoRs::Meshtastic(MeshtasticStateRs::Disconnected));
-        assert!(msh_disc.is_disconnected());
         assert_eq!(
             serde_json::to_value(&msh_disc).unwrap(),
             serde_json::json!({
@@ -401,7 +385,6 @@ mod tests {
         );
 
         let msh_wired = SignalInfo::from(&SignalInfoRs::Meshtastic(MeshtasticStateRs::OverWire));
-        assert!(!msh_wired.is_disconnected());
         assert_eq!(
             serde_json::to_value(&msh_wired).unwrap(),
             serde_json::json!({
@@ -418,7 +401,6 @@ mod tests {
                 cellid: None,
             },
         )));
-        assert!(!cell.is_disconnected());
         assert_eq!(
             serde_json::to_value(&cell).unwrap(),
             serde_json::json!({
@@ -436,7 +418,6 @@ mod tests {
         let mesh = SignalInfo::from(&SignalInfoRs::Meshtastic(MeshtasticStateRs::LoRa(
             LoraSignalInfoRs::new(-110, -2.5, 1).unwrap(),
         )));
-        assert!(!mesh.is_disconnected());
         assert_eq!(
             serde_json::to_value(&mesh).unwrap(),
             serde_json::json!({

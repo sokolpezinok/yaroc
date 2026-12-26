@@ -156,7 +156,7 @@ fn handle_event(
     node_cache: &NodeCache,
     tsfn: &EventTsfn,
 ) {
-    for js_event in node_cache.process_event(|mac| handler.node_info(mac), event) {
+    if let Some(js_event) = node_cache.process_event(|mac| handler.node_info(mac), event) {
         match serde_json::to_value(&js_event) {
             Ok(js_val) => {
                 // TODO: emit Vec<SiPunchLog> as multiple events
