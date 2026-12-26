@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use yaroc_common::punch::SiPunch as SiPunchRs;
 use yaroc_receiver::logs::SiPunchLog as SiPunchLogRs;
 
-use crate::status::HostInfo;
+use crate::status::{HostInfo, RssiSnr};
 
 #[napi(object)]
 #[derive(Serialize, Deserialize, Clone)]
@@ -34,26 +34,16 @@ pub struct SiPunchLog {
     pub latency_ms: f64,
     pub host_info: HostInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub rssi_dbm: Option<i32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub snr: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hop_count: Option<u32>,
+    pub rssi_snr: Option<RssiSnr>,
 }
 
 impl From<SiPunchLogRs> for SiPunchLog {
     fn from(log: SiPunchLogRs) -> Self {
-        let rssi_dbm = log.rssi_snr.as_ref().map(|r| i32::from(r.rssi_dbm));
-        let snr = log.rssi_snr.as_ref().map(|r| f64::from(r.snr));
-        let hop_count = log.rssi_snr.as_ref().map(|r| u32::from(r.hop_count));
-
         Self {
             punch: SiPunch::from(&log.punch),
             latency_ms: log.latency.num_milliseconds() as f64,
             host_info: HostInfo::from(log.host_info),
-            rssi_dbm,
-            snr,
-            hop_count,
+            rssi_snr: log.rssi_snr.as_ref().map(RssiSnr::from),
         }
     }
 }
@@ -62,7 +52,7 @@ impl From<SiPunchLogRs> for SiPunchLog {
 mod tests {
     use super::*;
     use yaroc_receiver::logs::SiPunchLog as SiPunchLogRs;
-    use yaroc_receiver::meshtastic::RssiSnr;
+    use yaroc_receiver::meshtastic::RssiSnr as RssiSnrRs;
     use yaroc_receiver::system_info::{HostInfo as HostInfoRs, MacAddress};
 
     #[test]
@@ -82,20 +72,19 @@ mod tests {
         });
         let omitted_json = serde_json::to_value(&without_radio).unwrap();
         let omitted_obj = omitted_json.as_object().unwrap();
-        assert!(!omitted_obj.contains_key("rssiDbm"));
-        assert!(!omitted_obj.contains_key("snr"));
-        assert!(!omitted_obj.contains_key("hopCount"));
+        assert!(!omitted_obj.contains_key("rssiSnr"));
 
         let with_radio = SiPunchLog::from(SiPunchLogRs {
             punch,
             latency: chrono::Duration::milliseconds(250),
             host_info,
-            rssi_snr: Some(RssiSnr::new(-108, -2.5, 2).unwrap()),
+            rssi_snr: Some(RssiSnrRs::new(-108, -2.5, 2).unwrap()),
         });
         let radio_json = serde_json::to_value(&with_radio).unwrap();
-        assert_eq!(radio_json["rssiDbm"], serde_json::json!(-108));
-        assert_eq!(radio_json["snr"], serde_json::json!(-2.5));
-        assert_eq!(radio_json["hopCount"], serde_json::json!(2));
+        assert_eq!(
+            radio_json["rssiSnr"],
+            serde_json::json!({ "rssiDbm": -108, "snr": -2.5, "hopCount": 2 })
+        );
         assert_eq!(radio_json["hostInfo"]["name"], serde_json::json!("spe01"));
     }
 }

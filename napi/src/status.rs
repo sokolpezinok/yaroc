@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use yaroc_common::status::{
     CellNetworkType as CellNetworkTypeRs, SignalStrength as SignalStrengthRs,
 };
+use yaroc_receiver::meshtastic::RssiSnr as RssiSnrRs;
 use yaroc_receiver::state::{NodeInfo as NodeInfoRs, SignalInfo};
 use yaroc_receiver::system_info::HostInfo as HostInfoRs;
 
@@ -111,12 +112,33 @@ pub struct CellularLogPayload {
 }
 
 #[napi(object)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RssiSnr {
+    pub rssi_dbm: i32,
+    pub snr: f64,
+    pub hop_count: u32,
+}
+
+impl From<&RssiSnrRs> for RssiSnr {
+    fn from(rssi_snr: &RssiSnrRs) -> Self {
+        Self {
+            rssi_dbm: i32::from(rssi_snr.rssi_dbm),
+            snr: f64::from(rssi_snr.snr),
+            hop_count: u32::from(rssi_snr.hop_count),
+        }
+    }
+}
+
+#[napi(object)]
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct MeshtasticLogPayload {
     pub mac_address: String,
     pub text: String,
     pub signal_strength: SignalStrength,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rssi_snr: Option<RssiSnr>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

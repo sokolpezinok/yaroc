@@ -6,6 +6,8 @@ import {
   MqttClient,
   NetworkType,
   NodeInfo,
+  RssiSnr,
+  SiPunchLog,
   SignalStrength,
   YarocEvent,
 } from '../index';
@@ -95,16 +97,30 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
     signalStrength: SignalStrength.Good,
     networkType: 'Nr5g',
   };
+  const rssiSnr: RssiSnr = {
+    rssiDbm: -98,
+    snr: 6.5,
+    hopCount: 1,
+  };
   const mshLog: MeshtasticLogPayload = {
     macAddress: 'deadbeef',
     text: 'msh01 12:00:00',
     signalStrength: SignalStrength.Excellent,
+    rssiSnr,
     channel: 'LongFast',
     gatewayId: '!11223344',
+  };
+  const punchLog: SiPunchLog = {
+    punch: { card: 1715004, code: 31, time: '2026-06-19T10:00:00+02:00', mode: 2 },
+    latencyMs: 250,
+    hostInfo: { name: 'msh01', macAddress: 'deadbeef' },
+    rssiSnr,
   };
   assert.equal(cellLog.signalStrength, 3);
   assert.equal(cellLog.networkType, 'Nr5g');
   assert.equal(mshLog.signalStrength, 4);
+  assert.deepEqual(mshLog.rssiSnr, { rssiDbm: -98, snr: 6.5, hopCount: 1 });
+  assert.deepEqual(punchLog.rssiSnr, { rssiDbm: -98, snr: 6.5, hopCount: 1 });
 
   const cellDisc: CellularLogPayload = {
     macAddress: '1234567890ab',
@@ -118,6 +134,7 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
   };
   assert.equal(cellDisc.signalStrength, 0);
   assert.equal(mshTimeout.signalStrength, 0);
+  assert.equal(mshTimeout.rssiSnr, undefined);
   assert.equal(mshTimeout.channel, undefined);
   assert.equal(mshTimeout.gatewayId, undefined);
 });
