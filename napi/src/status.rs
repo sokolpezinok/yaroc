@@ -112,9 +112,7 @@ pub struct CellularLogPayload {
     pub mac_address: String,
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub signal_strength: Option<SignalStrength>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub signal_info: Option<CellSignalInfo>,
+    pub signal_info: Option<SignalInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub battery_percentage: Option<u32>,
 }
@@ -146,9 +144,7 @@ impl From<&LoraSignalInfoRs> for LoraSignalInfo {
 pub struct MeshtasticLogPayload {
     pub mac_address: String,
     pub text: String,
-    pub signal_strength: SignalStrength,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub signal_info: Option<LoraSignalInfo>,
+    pub signal_info: SignalInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -159,22 +155,25 @@ pub struct MeshtasticLogPayload {
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind")]
 pub enum SignalInfo {
+    Disconnected,
+    CellularConnected,
     Cellular { info: CellSignalInfo },
     Lora { info: LoraSignalInfo },
+    MeshtasticOverWire,
 }
 
-impl SignalInfo {
-    pub(crate) fn from_signal_info(signal_info: &SignalInfoRs) -> Option<Self> {
+impl From<&SignalInfoRs> for SignalInfo {
+    fn from(signal_info: &SignalInfoRs) -> Self {
         match signal_info {
-            SignalInfoRs::Cell(cell) => Some(Self::Cellular {
+            SignalInfoRs::Disconnected => Self::Disconnected,
+            SignalInfoRs::Connected => Self::CellularConnected,
+            SignalInfoRs::Cell(cell) => Self::Cellular {
                 info: CellSignalInfo::from(cell),
-            }),
-            SignalInfoRs::Meshtastic(rssi_snr) => Some(Self::Lora {
+            },
+            SignalInfoRs::Meshtastic(rssi_snr) => Self::Lora {
                 info: LoraSignalInfo::from(rssi_snr),
-            }),
-            SignalInfoRs::MeshtasticOverWire
-            | SignalInfoRs::Connected
-            | SignalInfoRs::Disconnected => None,
+            },
+            SignalInfoRs::MeshtasticOverWire => Self::MeshtasticOverWire,
         }
     }
 }
@@ -184,9 +183,7 @@ impl SignalInfo {
 #[serde(rename_all = "camelCase")]
 pub struct NodeInfo {
     pub name: String,
-    pub signal_strength: SignalStrength,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub signal_info: Option<SignalInfo>,
+    pub signal_info: SignalInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub battery_percentage: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -200,14 +197,13 @@ pub struct NodeInfo {
 
 impl From<NodeInfoRs> for NodeInfo {
     fn from(node: NodeInfoRs) -> Self {
-        let signal_info = SignalInfo::from_signal_info(&node.signal_info);
+        let signal_info = SignalInfo::from(&node.signal_info);
         let cpu_temperature = node
             .cpu_temperature
             .filter(|t| t.is_finite())
             .map(|t| (f64::from(t) * 10.0).round() / 10.0 + 0.0);
         Self {
             name: node.name,
-            signal_strength: node.signal_info.signal_strength().into(),
             signal_info,
             battery_percentage: node.battery_percentage.map(u32::from),
             cpu_temperature,
@@ -310,22 +306,24 @@ mod tests {
     #[test]
     fn test_signal_info_conversions_and_serialization() {
         assert_eq!(
-            SignalInfo::from_signal_info(&SignalInfoRs::MeshtasticOverWire),
-            None
+            serde_json::to_value(SignalInfo::from(&SignalInfoRs::Disconnected)).unwrap(),
+            serde_json::json!({ "kind": "Disconnected" })
         );
-        assert_eq!(SignalInfo::from_signal_info(&SignalInfoRs::Connected), None);
         assert_eq!(
-            SignalInfo::from_signal_info(&SignalInfoRs::Disconnected),
-            None
+            serde_json::to_value(SignalInfo::from(&SignalInfoRs::Connected)).unwrap(),
+            serde_json::json!({ "kind": "CellularConnected" })
+        );
+        assert_eq!(
+            serde_json::to_value(SignalInfo::from(&SignalInfoRs::MeshtasticOverWire)).unwrap(),
+            serde_json::json!({ "kind": "MeshtasticOverWire" })
         );
 
-        let cell = SignalInfo::from_signal_info(&SignalInfoRs::Cell(CellSignalInfoRs {
+        let cell = SignalInfo::from(&SignalInfoRs::Cell(CellSignalInfoRs {
             network_type: CellNetworkTypeRs::Lte,
             rsrp_dbm: -85,
             snr_cb: 150,
             cellid: None,
-        }))
-        .unwrap();
+        }));
         assert_eq!(
             serde_json::to_value(&cell).unwrap(),
             serde_json::json!({
@@ -339,10 +337,9 @@ mod tests {
             })
         );
 
-        let mesh = SignalInfo::from_signal_info(&SignalInfoRs::Meshtastic(
+        let mesh = SignalInfo::from(&SignalInfoRs::Meshtastic(
             LoraSignalInfoRs::new(-110, -2.5, 1).unwrap(),
-        ))
-        .unwrap();
+        ));
         assert_eq!(
             serde_json::to_value(&mesh).unwrap(),
             serde_json::json!({

@@ -1,9 +1,23 @@
-import { DnsEntry, MqttClient, MqttConfig, SignalStrength } from '../index';
+import { DnsEntry, MqttClient, MqttConfig, SignalInfo, SignalStrength } from '../index';
 
 const SIGNAL_STICKS = ['▁▁▁▁', '▂▁▁▁', '▂▄▁▁', '▂▄▆▁', '▂▄▆█'] as const;
 
-function formatSignal(strength: SignalStrength): string {
-  return SIGNAL_STICKS[strength];
+function signalStrength(signalInfo: SignalInfo): SignalStrength {
+  switch (signalInfo.kind) {
+    case 'Disconnected':
+      return SignalStrength.Disconnected;
+    case 'CellularConnected':
+      return SignalStrength.Weak;
+    case 'MeshtasticOverWire':
+      return SignalStrength.Excellent;
+    case 'Cellular':
+    case 'Lora':
+      return signalInfo.info.signalStrength;
+  }
+}
+
+function formatSignal(signalInfo: SignalInfo): string {
+  return SIGNAL_STICKS[signalStrength(signalInfo)];
 }
 
 function parseArgs() {
@@ -95,7 +109,7 @@ async function main() {
           '[NodeInfos]',
           event.payload.map((node) => ({
             ...node,
-            signalSticks: formatSignal(node.signalStrength),
+            signalSticks: formatSignal(node.signalInfo),
           })),
         );
         break;

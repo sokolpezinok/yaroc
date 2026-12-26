@@ -83,7 +83,6 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
   const mshSignalInfo: SignalInfo = { kind: 'Lora', info: loraSignalInfo };
   const nodeInfo: NodeInfo = {
     name: 'spe01',
-    signalStrength: SignalStrength.Excellent,
     signalInfo: mshSignalInfo,
     batteryPercentage: 84,
     cpuTemperature: 42.5,
@@ -92,7 +91,6 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
 
   const event: YarocEvent = { type: 'NodeInfos', payload: [nodeInfo] };
   if ('type' in event && event.type === 'NodeInfos') {
-    assert.equal(event.payload[0].signalStrength, 4);
     assert.equal(event.payload[0].cpuTemperature, 42.5);
     assert.deepEqual(event.payload[0].signalInfo, {
       kind: 'Lora',
@@ -103,7 +101,7 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
   }
 
   const networkType: NetworkType = 'Nr5g';
-  const signalInfo: CellSignalInfo = {
+  const cellSignalInfo: CellSignalInfo = {
     signalStrength: SignalStrength.Good,
     networkType,
     rsrpDbm: -85,
@@ -111,26 +109,38 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
   };
   const cellNodeInfo: NodeInfo = {
     name: 'spe02',
-    signalStrength: SignalStrength.Good,
-    signalInfo: { kind: 'Cellular', info: signalInfo },
+    signalInfo: { kind: 'Cellular', info: cellSignalInfo },
     codes: [],
   };
-  assert.equal(cellNodeInfo.signalInfo?.kind, 'Cellular');
-  if (cellNodeInfo.signalInfo?.kind === 'Cellular') {
+  assert.equal(cellNodeInfo.signalInfo.kind, 'Cellular');
+  if (cellNodeInfo.signalInfo.kind === 'Cellular') {
     assert.equal(cellNodeInfo.signalInfo.info.rsrpDbm, -85);
+    assert.equal(cellNodeInfo.signalInfo.info.signalStrength, 3);
   }
+
+  const connectedNodeInfo: NodeInfo = {
+    name: 'spe03',
+    signalInfo: { kind: 'CellularConnected' },
+    codes: [],
+  };
+  assert.equal(connectedNodeInfo.signalInfo.kind, 'CellularConnected');
 
   const cellLog: CellularLogPayload = {
     macAddress: '1234567890ab',
     text: 'spe01 12:00:00',
-    signalStrength: SignalStrength.Good,
-    signalInfo,
+    signalInfo: { kind: 'Cellular', info: cellSignalInfo },
   };
   const mshLog: MeshtasticLogPayload = {
     macAddress: 'deadbeef',
     text: 'msh01 12:00:00',
-    signalStrength: SignalStrength.Excellent,
-    signalInfo: loraSignalInfo,
+    signalInfo: { kind: 'Lora', info: loraSignalInfo },
+    channel: 'LongFast',
+    gatewayId: '!11223344',
+  };
+  const mshWiredLog: MeshtasticLogPayload = {
+    macAddress: 'deadbeef',
+    text: 'msh01 12:00:01',
+    signalInfo: { kind: 'MeshtasticOverWire' },
     channel: 'LongFast',
     gatewayId: '!11223344',
   };
@@ -140,20 +150,25 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
     hostInfo: { name: 'msh01', macAddress: 'deadbeef' },
     signalInfo: loraSignalInfo,
   };
-  assert.equal(cellLog.signalStrength, 3);
   assert.deepEqual(cellLog.signalInfo, {
-    signalStrength: 3,
-    networkType: 'Nr5g',
-    rsrpDbm: -85,
-    snr: 12.0,
+    kind: 'Cellular',
+    info: {
+      signalStrength: 3,
+      networkType: 'Nr5g',
+      rsrpDbm: -85,
+      snr: 12.0,
+    },
   });
-  assert.equal(mshLog.signalStrength, 4);
   assert.deepEqual(mshLog.signalInfo, {
-    signalStrength: 4,
-    rssiDbm: -98,
-    snr: 6.5,
-    hopCount: 1,
+    kind: 'Lora',
+    info: {
+      signalStrength: 4,
+      rssiDbm: -98,
+      snr: 6.5,
+      hopCount: 1,
+    },
   });
+  assert.deepEqual(mshWiredLog.signalInfo, { kind: 'MeshtasticOverWire' });
   assert.deepEqual(punchLog.signalInfo, {
     signalStrength: 4,
     rssiDbm: -98,
@@ -164,17 +179,15 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
   const cellDisc: CellularLogPayload = {
     macAddress: '1234567890ab',
     text: 'spe01 disconnected client: SIM7020',
-    signalStrength: SignalStrength.Disconnected,
+    signalInfo: { kind: 'Disconnected' },
   };
   const mshTimeout: MeshtasticLogPayload = {
     macAddress: 'deadbeef',
     text: 'msh01 timed out',
-    signalStrength: SignalStrength.Disconnected,
+    signalInfo: { kind: 'Disconnected' },
   };
-  assert.equal(cellDisc.signalStrength, 0);
-  assert.equal(cellDisc.signalInfo, undefined);
-  assert.equal(mshTimeout.signalStrength, 0);
-  assert.equal(mshTimeout.signalInfo, undefined);
+  assert.deepEqual(cellDisc.signalInfo, { kind: 'Disconnected' });
+  assert.deepEqual(mshTimeout.signalInfo, { kind: 'Disconnected' });
   assert.equal(mshTimeout.channel, undefined);
   assert.equal(mshTimeout.gatewayId, undefined);
 });
