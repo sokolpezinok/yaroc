@@ -3,14 +3,21 @@ import { DnsEntry, MqttClient, MqttConfig, SignalInfo, SignalStrength } from '..
 const SIGNAL_STICKS = ['▁▁▁▁', '▂▁▁▁', '▂▄▁▁', '▂▄▆▁', '▂▄▆█'] as const;
 
 function signalStrength(signalInfo: SignalInfo): SignalStrength {
-  switch (signalInfo.kind) {
+  if (signalInfo.kind === 'Cellular') {
+    switch (signalInfo.info.kind) {
+      case 'Disconnected':
+        return SignalStrength.Disconnected;
+      case 'ConnectedWithoutInfo':
+        return SignalStrength.Weak;
+      case 'Cell':
+        return signalInfo.info.signalStrength;
+    }
+  }
+  switch (signalInfo.info.kind) {
     case 'Disconnected':
       return SignalStrength.Disconnected;
-    case 'CellularConnected':
-      return SignalStrength.Weak;
-    case 'MeshtasticOverWire':
+    case 'OverWire':
       return SignalStrength.Excellent;
-    case 'Cellular':
     case 'Lora':
       return signalInfo.info.signalStrength;
   }

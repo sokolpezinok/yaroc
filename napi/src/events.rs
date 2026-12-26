@@ -7,7 +7,7 @@ use yaroc_receiver::system_info::MacAddress;
 
 use crate::punch::{SiPunch, SiPunchLog};
 use crate::status::{
-    CellSignalInfo, CellularLogPayload, LoraSignalInfo, MeshtasticLogPayload, NodeInfo, SignalInfo,
+    CellularLogPayload, CellularSignalInfo, MeshtasticLogPayload, MeshtasticSignalInfo, NodeInfo,
 };
 
 #[derive(Serialize, Clone)]
@@ -25,9 +25,7 @@ fn convert_event(event: EventRs) -> Option<YarocEvent> {
         EventRs::CellularLog(cell_log) => match cell_log {
             CellularLogMessage::MCH(ref mch) => {
                 let signal_info =
-                    mch.mini_call_home.signal_info.as_ref().map(|s| SignalInfo::Cellular {
-                        info: CellSignalInfo::from(s),
-                    });
+                    mch.mini_call_home.signal_info.as_ref().map(CellularSignalInfo::from);
                 let battery = mch.mini_call_home.batt_percents().map(u32::from);
                 Some(YarocEvent::CellularLog(CellularLogPayload {
                     mac_address: cell_log.mac_address().to_string(),
@@ -40,7 +38,7 @@ fn convert_event(event: EventRs) -> Option<YarocEvent> {
                 Some(YarocEvent::CellularLog(CellularLogPayload {
                     mac_address: cell_log.mac_address().to_string(),
                     text: format!("{cell_log}"),
-                    signal_info: Some(SignalInfo::Disconnected),
+                    signal_info: Some(CellularSignalInfo::Disconnected),
                     battery_percentage: None,
                 }))
             }
@@ -51,12 +49,10 @@ fn convert_event(event: EventRs) -> Option<YarocEvent> {
         ),
         EventRs::SiPunch(si_punch) => Some(YarocEvent::SiPunch(SiPunch::from(&si_punch))),
         EventRs::MeshtasticLog(msh_log, service_envelope) => {
-            let signal_info =
-                msh_log.rssi_snr.as_ref().map_or(SignalInfo::MeshtasticOverWire, |r| {
-                    SignalInfo::Lora {
-                        info: LoraSignalInfo::from(r),
-                    }
-                });
+            let signal_info = msh_log
+                .rssi_snr
+                .as_ref()
+                .map_or(MeshtasticSignalInfo::OverWire, MeshtasticSignalInfo::from);
             Some(YarocEvent::MeshtasticLog(MeshtasticLogPayload {
                 mac_address: msh_log.host_info.mac_address.to_string(),
                 text: format!("{msh_log}"),
@@ -111,9 +107,9 @@ impl NodeCache {
                 let mut timed_out = Vec::new();
                 for (&mac, entry) in guard.iter_mut() {
                     if let Some(node) = lookup_node(mac) {
-                        let was_connected = entry.signal_info != SignalInfo::Disconnected;
+                        let was_connected = !entry.signal_info.is_disconnected();
                         let updated = NodeInfo::from(node);
-                        if was_connected && updated.signal_info == SignalInfo::Disconnected {
+                        if was_connected && updated.signal_info.is_disconnected() {
                             timed_out.push((mac, mac.to_string(), updated.name.clone()));
                         }
                         *entry = updated;
@@ -125,7 +121,7 @@ impl NodeCache {
                         events.push(YarocEvent::MeshtasticLog(MeshtasticLogPayload {
                             mac_address,
                             text: format!("{name} timed out"),
-                            signal_info: SignalInfo::Disconnected,
+                            signal_info: MeshtasticSignalInfo::Disconnected,
                             channel: None,
                             gateway_id: None,
                         }));
@@ -133,7 +129,7 @@ impl NodeCache {
                         events.push(YarocEvent::CellularLog(CellularLogPayload {
                             mac_address,
                             text: format!("{name} timed out"),
-                            signal_info: Some(SignalInfo::Disconnected),
+                            signal_info: Some(CellularSignalInfo::Disconnected),
                             battery_percentage: None,
                         }));
                     }
@@ -156,13 +152,16 @@ impl NodeCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::status::{NetworkType, SignalStrength};
+    use crate::status::{NetworkType, SignalInfo, SignalStrength};
     use yaroc_common::punch::SiPunch as SiPunchRs;
     use yaroc_common::status::{
         CellNetworkType as CellNetworkTypeRs, CellSignalInfo as CellSignalInfoRs, MiniCallHome,
     };
     use yaroc_receiver::logs::MiniCallHomeLog;
-    use yaroc_receiver::state::SignalInfo as SignalInfoRs;
+    use yaroc_receiver::state::{
+        CellularState as CellularStateRs, MeshtasticState as MeshtasticStateRs,
+        SignalInfo as SignalInfoRs,
+    };
     use yaroc_receiver::system_info::HostInfo as HostInfoRs;
 
     #[test]
@@ -197,13 +196,11 @@ mod tests {
             assert_eq!(payload.mac_address, "1234567890ab");
             assert_eq!(
                 payload.signal_info,
-                Some(SignalInfo::Cellular {
-                    info: CellSignalInfo {
-                        signal_strength: SignalStrength::Good,
-                        network_type: Some(NetworkType::Lte),
-                        rsrp_dbm: -85,
-                        snr: 12.0,
-                    }
+                Some(CellularSignalInfo::Cell {
+                    signal_strength: SignalStrength::Good,
+                    network_type: Some(NetworkType::Lte),
+                    rsrp_dbm: -85,
+                    snr: 12.0,
                 })
             );
             assert_eq!(payload.battery_percentage, Some(88));
@@ -211,13 +208,11 @@ mod tests {
             assert_eq!(
                 cell_json["payload"]["signalInfo"],
                 serde_json::json!({
-                    "kind": "Cellular",
-                    "info": {
-                        "signalStrength": 3,
-                        "networkType": "Lte",
-                        "rsrpDbm": -85,
-                        "snr": 12.0
-                    }
+                    "kind": "Cell",
+                    "signalStrength": 3,
+                    "networkType": "Lte",
+                    "rsrpDbm": -85,
+                    "snr": 12.0
                 })
             );
         } else {
@@ -260,12 +255,12 @@ mod tests {
         let js_event = convert_event(EventRs::NodeInfos(vec![
             NodeInfoRs {
                 name: "cell01".to_string(),
-                signal_info: SignalInfoRs::Cell(CellSignalInfoRs {
+                signal_info: SignalInfoRs::Cellular(CellularStateRs::Cell(CellSignalInfoRs {
                     network_type: CellNetworkTypeRs::Lte,
                     rsrp_dbm: -85,
                     snr_cb: 150,
                     cellid: None,
-                }),
+                })),
                 battery_percentage: Some(88),
                 cpu_temperature: Some(47.2),
                 codes: vec![31],
@@ -274,9 +269,9 @@ mod tests {
             },
             NodeInfoRs {
                 name: "msh01".to_string(),
-                signal_info: SignalInfoRs::Meshtastic(
+                signal_info: SignalInfoRs::Meshtastic(MeshtasticStateRs::LoRa(
                     LoraSignalInfoRs::new(-110, -2.5, 1).unwrap(),
-                ),
+                )),
                 battery_percentage: Some(75),
                 cpu_temperature: None,
                 codes: vec![],
@@ -285,7 +280,7 @@ mod tests {
             },
             NodeInfoRs {
                 name: "disc01".to_string(),
-                signal_info: SignalInfoRs::Disconnected,
+                signal_info: SignalInfoRs::Cellular(CellularStateRs::Disconnected),
                 battery_percentage: None,
                 cpu_temperature: None,
                 codes: vec![],
@@ -301,6 +296,7 @@ mod tests {
             serde_json::json!({
                 "kind": "Cellular",
                 "info": {
+                    "kind": "Cell",
                     "signalStrength": 4,
                     "networkType": "Lte",
                     "rsrpDbm": -85,
@@ -315,8 +311,9 @@ mod tests {
         assert_eq!(
             json["payload"][1]["signalInfo"],
             serde_json::json!({
-                "kind": "Lora",
+                "kind": "Meshtastic",
                 "info": {
+                    "kind": "Lora",
                     "signalStrength": 3,
                     "rssiDbm": -110,
                     "snr": -2.5,
@@ -326,7 +323,10 @@ mod tests {
         );
         assert_eq!(
             json["payload"][2]["signalInfo"],
-            serde_json::json!({ "kind": "Disconnected" })
+            serde_json::json!({
+                "kind": "Cellular",
+                "info": { "kind": "Disconnected" }
+            })
         );
         let disc_obj = json["payload"][2].as_object().unwrap();
         assert!(!disc_obj.contains_key("cpuTemperature"));
@@ -390,13 +390,13 @@ mod tests {
             panic!("Expected MeshtasticLog event");
         };
         assert_eq!(payload.mac_address, "deadbeef");
-        assert_eq!(payload.signal_info, SignalInfo::MeshtasticOverWire);
+        assert_eq!(payload.signal_info, MeshtasticSignalInfo::OverWire);
         assert_eq!(payload.channel.as_deref(), Some("LongFast"));
         assert_eq!(payload.gateway_id.as_deref(), Some("!11223344"));
         let wired_json = serde_json::to_value(&js_event).unwrap();
         assert_eq!(
             wired_json["payload"]["signalInfo"],
-            serde_json::json!({ "kind": "MeshtasticOverWire" })
+            serde_json::json!({ "kind": "OverWire" })
         );
 
         let lora_log = MeshtasticLog {
@@ -410,13 +410,11 @@ mod tests {
         };
         assert_eq!(
             lora_payload.signal_info,
-            SignalInfo::Lora {
-                info: LoraSignalInfo {
-                    signal_strength: SignalStrength::Good,
-                    rssi_dbm: -110,
-                    snr: -2.5,
-                    hop_count: 1,
-                }
+            MeshtasticSignalInfo::Lora {
+                signal_strength: SignalStrength::Good,
+                rssi_dbm: -110,
+                snr: -2.5,
+                hop_count: 1,
             }
         );
         let lora_json = serde_json::to_value(&lora_event).unwrap();
@@ -424,12 +422,10 @@ mod tests {
             lora_json["payload"]["signalInfo"],
             serde_json::json!({
                 "kind": "Lora",
-                "info": {
-                    "signalStrength": 3,
-                    "rssiDbm": -110,
-                    "snr": -2.5,
-                    "hopCount": 1
-                }
+                "signalStrength": 3,
+                "rssiDbm": -110,
+                "snr": -2.5,
+                "hopCount": 1
             })
         );
     }
@@ -513,12 +509,12 @@ mod tests {
         assert_eq!(
             node.signal_info,
             SignalInfo::Cellular {
-                info: CellSignalInfo {
+                info: CellularSignalInfo::Cell {
                     signal_strength: SignalStrength::Excellent,
                     network_type: Some(NetworkType::Lte),
                     rsrp_dbm: -85,
                     snr: 15.0,
-                }
+                },
             }
         );
         assert_eq!(node.cpu_temperature, Some(47.2));
@@ -560,10 +556,18 @@ mod tests {
         let YarocEvent::CellularLog(disc_payload) = &js_disc_events[0] else {
             panic!("Expected CellularLog on disconnect");
         };
-        assert_eq!(disc_payload.signal_info, Some(SignalInfo::Disconnected));
+        assert_eq!(
+            disc_payload.signal_info,
+            Some(CellularSignalInfo::Disconnected)
+        );
 
         let node = cache.get("1234567890ab").unwrap();
-        assert_eq!(node.signal_info, SignalInfo::Disconnected);
+        assert_eq!(
+            node.signal_info,
+            SignalInfo::Cellular {
+                info: CellularSignalInfo::Disconnected
+            }
+        );
 
         // NodeInfos immediately after explicit cellular disconnect does NOT re-emit CellularLog
         let post_disc_events = cache.process_event(
@@ -591,12 +595,12 @@ mod tests {
         assert_eq!(
             node.signal_info,
             SignalInfo::Cellular {
-                info: CellSignalInfo {
+                info: CellularSignalInfo::Cell {
                     signal_strength: SignalStrength::Excellent,
                     network_type: Some(NetworkType::Lte),
                     rsrp_dbm: -85,
                     snr: 15.0,
-                }
+                },
             }
         );
         assert_eq!(node.cpu_temperature, Some(50.5));
@@ -640,7 +644,7 @@ mod tests {
         assert!(matches!(
             node1.signal_info,
             SignalInfo::Cellular {
-                info: CellSignalInfo {
+                info: CellularSignalInfo::Cell {
                     signal_strength: SignalStrength::Excellent,
                     ..
                 }
@@ -653,7 +657,7 @@ mod tests {
         assert!(matches!(
             node2.signal_info,
             SignalInfo::Cellular {
-                info: CellSignalInfo {
+                info: CellularSignalInfo::Cell {
                     signal_strength: SignalStrength::Weak,
                     ..
                 }
@@ -674,7 +678,9 @@ mod tests {
 
         let connected_node = || NodeInfoRs {
             name: "msh01".to_string(),
-            signal_info: SignalInfoRs::Meshtastic(LoraSignalInfoRs::new(-100, 2.0, 0).unwrap()),
+            signal_info: SignalInfoRs::Meshtastic(MeshtasticStateRs::LoRa(
+                LoraSignalInfoRs::new(-100, 2.0, 0).unwrap(),
+            )),
             battery_percentage: Some(80),
             cpu_temperature: None,
             codes: vec![],
@@ -682,7 +688,7 @@ mod tests {
             last_punch: None,
         };
         let disconnected_node = || NodeInfoRs {
-            signal_info: SignalInfoRs::Disconnected,
+            signal_info: SignalInfoRs::Meshtastic(MeshtasticStateRs::Disconnected),
             ..connected_node()
         };
 
@@ -722,7 +728,7 @@ mod tests {
         };
         assert_eq!(timeout_log.mac_address, "deadbeef");
         assert_eq!(timeout_log.text, "msh01 timed out");
-        assert_eq!(timeout_log.signal_info, SignalInfo::Disconnected);
+        assert_eq!(timeout_log.signal_info, MeshtasticSignalInfo::Disconnected);
         assert_eq!(timeout_log.channel, None);
         assert_eq!(timeout_log.gateway_id, None);
         let timeout_json = serde_json::to_value(&timeout_events[0]).unwrap();
@@ -762,12 +768,12 @@ mod tests {
         });
         let connected_node = NodeInfoRs {
             name: "spe01".to_string(),
-            signal_info: SignalInfoRs::Cell(CellSignalInfoRs {
+            signal_info: SignalInfoRs::Cellular(CellularStateRs::Cell(CellSignalInfoRs {
                 network_type: CellNetworkTypeRs::Lte,
                 rsrp_dbm: -85,
                 snr_cb: 120,
                 cellid: None,
-            }),
+            })),
             battery_percentage: Some(88),
             cpu_temperature: None,
             codes: vec![],
@@ -787,7 +793,7 @@ mod tests {
 
         let disconnected_node = || NodeInfoRs {
             name: "spe01".to_string(),
-            signal_info: SignalInfoRs::Disconnected,
+            signal_info: SignalInfoRs::Cellular(CellularStateRs::Disconnected),
             battery_percentage: None,
             cpu_temperature: None,
             codes: vec![],
@@ -806,7 +812,10 @@ mod tests {
         };
         assert_eq!(timeout_log.mac_address, "1234567890ab");
         assert_eq!(timeout_log.text, "spe01 timed out");
-        assert_eq!(timeout_log.signal_info, Some(SignalInfo::Disconnected));
+        assert_eq!(
+            timeout_log.signal_info,
+            Some(CellularSignalInfo::Disconnected)
+        );
         assert_eq!(timeout_log.battery_percentage, None);
         let timeout_json = serde_json::to_value(&timeout_events[0]).unwrap();
         let timeout_obj = timeout_json["payload"].as_object().unwrap();
@@ -864,9 +873,9 @@ mod tests {
                 |_| {
                     Some(NodeInfoRs {
                         name: name.to_string(),
-                        signal_info: SignalInfoRs::Meshtastic(
+                        signal_info: SignalInfoRs::Meshtastic(MeshtasticStateRs::LoRa(
                             LoraSignalInfoRs::new(-100, 2.0, 0).unwrap(),
-                        ),
+                        )),
                         battery_percentage: Some(80),
                         cpu_temperature: None,
                         codes: vec![],
@@ -890,12 +899,12 @@ mod tests {
             |_| {
                 Some(NodeInfoRs {
                     name: "spe01".to_string(),
-                    signal_info: SignalInfoRs::Cell(CellSignalInfoRs {
+                    signal_info: SignalInfoRs::Cellular(CellularStateRs::Cell(CellSignalInfoRs {
                         network_type: CellNetworkTypeRs::Lte,
                         rsrp_dbm: -85,
                         snr_cb: 120,
                         cellid: None,
-                    }),
+                    })),
                     battery_percentage: Some(88),
                     cpu_temperature: None,
                     codes: vec![],
@@ -906,9 +915,18 @@ mod tests {
             EventRs::CellularLog(cell_mch),
         );
 
-        let disc_node = |name: &str| NodeInfoRs {
+        let disc_msh_node = |name: &str| NodeInfoRs {
             name: name.to_string(),
-            signal_info: SignalInfoRs::Disconnected,
+            signal_info: SignalInfoRs::Meshtastic(MeshtasticStateRs::Disconnected),
+            battery_percentage: None,
+            cpu_temperature: None,
+            codes: vec![],
+            last_update: Some(ts),
+            last_punch: None,
+        };
+        let disc_cell_node = |name: &str| NodeInfoRs {
+            name: name.to_string(),
+            signal_info: SignalInfoRs::Cellular(CellularStateRs::Disconnected),
             battery_percentage: None,
             cpu_temperature: None,
             codes: vec![],
@@ -917,15 +935,15 @@ mod tests {
         };
         let events = cache.process_event(
             |mac| match mac {
-                m if m == msh_hi => Some(disc_node("msh-hi")),
-                m if m == msh_lo => Some(disc_node("msh-lo")),
-                m if m == cell_mac => Some(disc_node("spe01")),
+                m if m == msh_hi => Some(disc_msh_node("msh-hi")),
+                m if m == msh_lo => Some(disc_msh_node("msh-lo")),
+                m if m == cell_mac => Some(disc_cell_node("spe01")),
                 _ => None,
             },
             EventRs::NodeInfos(vec![
-                disc_node("msh-hi"),
-                disc_node("msh-lo"),
-                disc_node("spe01"),
+                disc_msh_node("msh-hi"),
+                disc_msh_node("msh-lo"),
+                disc_cell_node("spe01"),
             ]),
         );
 
@@ -945,7 +963,7 @@ mod tests {
         assert_eq!(first.text, "msh-lo timed out");
         assert_eq!(second.mac_address, "1234567890ab");
         assert_eq!(second.text, "spe01 timed out");
-        assert_eq!(second.signal_info, Some(SignalInfo::Disconnected));
+        assert_eq!(second.signal_info, Some(CellularSignalInfo::Disconnected));
         assert_eq!(third.mac_address, "feedbeef");
         assert_eq!(third.text, "msh-hi timed out");
     }
@@ -972,9 +990,9 @@ mod tests {
             |m| {
                 (m == mac).then(|| NodeInfoRs {
                     name: "msh01".to_string(),
-                    signal_info: SignalInfoRs::Meshtastic(
+                    signal_info: SignalInfoRs::Meshtastic(MeshtasticStateRs::LoRa(
                         LoraSignalInfoRs::new(-100, 2.0, 0).unwrap(),
-                    ),
+                    )),
                     battery_percentage: Some(80),
                     cpu_temperature: None,
                     codes: vec![],
@@ -992,8 +1010,8 @@ mod tests {
         assert_eq!(cached.name, "msh01");
         assert_eq!(
             cached.signal_info,
-            SignalInfo::Lora {
-                info: LoraSignalInfo {
+            SignalInfo::Meshtastic {
+                info: MeshtasticSignalInfo::Lora {
                     signal_strength: SignalStrength::Excellent,
                     rssi_dbm: -100,
                     snr: 2.0,

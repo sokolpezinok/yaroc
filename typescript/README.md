@@ -90,7 +90,7 @@ async function main() {
       case 'NodeInfos':
         for (const node of event.payload) {
           const temp = node.cpuTemperature !== undefined ? ` ${node.cpuTemperature}°C` : '';
-          console.log(`[Node] ${node.name}: signal=${node.signalInfo.kind}${temp}`);
+          console.log(`[Node] ${node.name}: ${node.signalInfo.kind} (${node.signalInfo.info.kind})${temp}`);
         }
         break;
     }
@@ -115,15 +115,15 @@ The callback passed to `client.start()` receives a `YarocEvent` union:
 | `{ status: 'initialized' }` | — | Emitted when background worker threads and MQTT connections are ready. |
 | `{ type: 'SiPunches' }` | `SiPunchLog[]` | Batch of SI punches with latency, optional `signalInfo` (`LoraSignalInfo`: `signalStrength`, RSSI, SNR, hop count), and host metadata. |
 | `{ type: 'SiPunch' }` | `SiPunch` | Individual punch event (card number, code, time, mode). |
-| `{ type: 'CellularLog' }` | `CellularLogPayload` | Cellular modem updates and disconnects (optional `signalInfo`: `Cellular` or `Disconnected`, and optional battery %). |
-| `{ type: 'MeshtasticLog' }` | `MeshtasticLogPayload` | Meshtastic radio packets and timeouts (sender MAC address, `signalInfo`: `Lora`, `MeshtasticOverWire`, or `Disconnected`, optional gateway ID & channel, message text). |
-| `{ type: 'NodeInfos' }` | `NodeInfo[]` | Periodic status report of nodes (`signalInfo` discriminated by `kind`: `'Disconnected'`, `'CellularConnected'`, `'Cellular'`, `'Lora'`, or `'MeshtasticOverWire'`, battery %, CPU temperature, punch codes). |
+| `{ type: 'CellularLog' }` | `CellularLogPayload` | Cellular modem updates and disconnects (optional `signalInfo` of type `CellularSignalInfo`: `'Cell'` or `'Disconnected'`, and optional battery %). |
+| `{ type: 'MeshtasticLog' }` | `MeshtasticLogPayload` | Meshtastic radio packets and timeouts (sender MAC address, `signalInfo` of type `MeshtasticSignalInfo`: `'Lora'`, `'OverWire'`, or `'Disconnected'`, optional gateway ID & channel, message text). |
+| `{ type: 'NodeInfos' }` | `NodeInfo[]` | Periodic status report of nodes (`signalInfo` of type `SignalInfo`: `'Cellular'` wrapping `CellularSignalInfo` or `'Meshtastic'` wrapping `MeshtasticSignalInfo`, battery %, CPU temperature, punch codes). |
 
 You can also look up a single node's latest state synchronously at any time via `client.getNodeInfo(macAddress)` (e.g. `client.getNodeInfo(event.payload.macAddress)` or `client.getNodeInfo(punchLog.hostInfo.macAddress)`) without waiting for the next `NodeInfos` event. It returns `null` until at least one message from that node has been received (even if configured in `dns`).
 
 ### Signal Strength (`SignalStrength`)
 
-`signalStrength` on `CellSignalInfo` and `LoraSignalInfo` is a numeric `SignalStrength` enum (`0`–`4`, matching the number of lit signal bars):
+`signalStrength` on `CellularSignalInfo` (`'Cell'` variant), `MeshtasticSignalInfo` (`'Lora'` variant), and `LoraSignalInfo` is a numeric `SignalStrength` enum (`0`–`4`, matching the number of lit signal bars):
 
 - `SignalStrength.Disconnected` (`0`)
 - `SignalStrength.Weak` (`1`)
@@ -133,7 +133,7 @@ You can also look up a single node's latest state synchronously at any time via 
 
 ### Network Type (`NetworkType`)
 
-`networkType` on `CellSignalInfo` (when known; omitted when unrecognized) is one of:
+`networkType` on `CellularSignalInfo` (`'Cell'` variant, when known; omitted when unrecognized) is one of:
 `'NbIotEcl0' | 'NbIotEcl1' | 'NbIotEcl2' | 'LteM' | 'Umts' | 'Lte' | 'Nr5g'`.
 
 ## Running the Example

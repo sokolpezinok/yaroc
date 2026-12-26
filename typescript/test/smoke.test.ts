@@ -1,10 +1,11 @@
 import * as assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  CellSignalInfo,
   CellularLogPayload,
+  CellularSignalInfo,
   LoraSignalInfo,
   MeshtasticLogPayload,
+  MeshtasticSignalInfo,
   MqttClient,
   NetworkType,
   NodeInfo,
@@ -80,10 +81,14 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
     snr: 6.5,
     hopCount: 1,
   };
-  const mshSignalInfo: SignalInfo = { kind: 'Lora', info: loraSignalInfo };
+  const mshSignalInfo: MeshtasticSignalInfo = {
+    kind: 'Lora',
+    ...loraSignalInfo,
+  };
+  const nodeSignalInfo: SignalInfo = { kind: 'Meshtastic', info: mshSignalInfo };
   const nodeInfo: NodeInfo = {
     name: 'spe01',
-    signalInfo: mshSignalInfo,
+    signalInfo: nodeSignalInfo,
     batteryPercentage: 84,
     cpuTemperature: 42.5,
     codes: [31],
@@ -93,15 +98,22 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
   if ('type' in event && event.type === 'NodeInfos') {
     assert.equal(event.payload[0].cpuTemperature, 42.5);
     assert.deepEqual(event.payload[0].signalInfo, {
-      kind: 'Lora',
-      info: { signalStrength: 4, rssiDbm: -98, snr: 6.5, hopCount: 1 },
+      kind: 'Meshtastic',
+      info: {
+        kind: 'Lora',
+        signalStrength: 4,
+        rssiDbm: -98,
+        snr: 6.5,
+        hopCount: 1,
+      },
     });
   } else {
     assert.fail('Expected NodeInfos YarocEvent');
   }
 
   const networkType: NetworkType = 'Nr5g';
-  const cellSignalInfo: CellSignalInfo = {
+  const cellularSignal: CellularSignalInfo = {
+    kind: 'Cell',
     signalStrength: SignalStrength.Good,
     networkType,
     rsrpDbm: -85,
@@ -109,38 +121,44 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
   };
   const cellNodeInfo: NodeInfo = {
     name: 'spe02',
-    signalInfo: { kind: 'Cellular', info: cellSignalInfo },
+    signalInfo: { kind: 'Cellular', info: cellularSignal },
     codes: [],
   };
   assert.equal(cellNodeInfo.signalInfo.kind, 'Cellular');
-  if (cellNodeInfo.signalInfo.kind === 'Cellular') {
+  if (
+    cellNodeInfo.signalInfo.kind === 'Cellular' &&
+    cellNodeInfo.signalInfo.info.kind === 'Cell'
+  ) {
     assert.equal(cellNodeInfo.signalInfo.info.rsrpDbm, -85);
     assert.equal(cellNodeInfo.signalInfo.info.signalStrength, 3);
   }
 
   const connectedNodeInfo: NodeInfo = {
     name: 'spe03',
-    signalInfo: { kind: 'CellularConnected' },
+    signalInfo: { kind: 'Cellular', info: { kind: 'ConnectedWithoutInfo' } },
     codes: [],
   };
-  assert.equal(connectedNodeInfo.signalInfo.kind, 'CellularConnected');
+  assert.deepEqual(connectedNodeInfo.signalInfo, {
+    kind: 'Cellular',
+    info: { kind: 'ConnectedWithoutInfo' },
+  });
 
   const cellLog: CellularLogPayload = {
     macAddress: '1234567890ab',
     text: 'spe01 12:00:00',
-    signalInfo: { kind: 'Cellular', info: cellSignalInfo },
+    signalInfo: cellularSignal,
   };
   const mshLog: MeshtasticLogPayload = {
     macAddress: 'deadbeef',
     text: 'msh01 12:00:00',
-    signalInfo: { kind: 'Lora', info: loraSignalInfo },
+    signalInfo: mshSignalInfo,
     channel: 'LongFast',
     gatewayId: '!11223344',
   };
   const mshWiredLog: MeshtasticLogPayload = {
     macAddress: 'deadbeef',
     text: 'msh01 12:00:01',
-    signalInfo: { kind: 'MeshtasticOverWire' },
+    signalInfo: { kind: 'OverWire' },
     channel: 'LongFast',
     gatewayId: '!11223344',
   };
@@ -151,24 +169,20 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
     signalInfo: loraSignalInfo,
   };
   assert.deepEqual(cellLog.signalInfo, {
-    kind: 'Cellular',
-    info: {
-      signalStrength: 3,
-      networkType: 'Nr5g',
-      rsrpDbm: -85,
-      snr: 12.0,
-    },
+    kind: 'Cell',
+    signalStrength: 3,
+    networkType: 'Nr5g',
+    rsrpDbm: -85,
+    snr: 12.0,
   });
   assert.deepEqual(mshLog.signalInfo, {
     kind: 'Lora',
-    info: {
-      signalStrength: 4,
-      rssiDbm: -98,
-      snr: 6.5,
-      hopCount: 1,
-    },
+    signalStrength: 4,
+    rssiDbm: -98,
+    snr: 6.5,
+    hopCount: 1,
   });
-  assert.deepEqual(mshWiredLog.signalInfo, { kind: 'MeshtasticOverWire' });
+  assert.deepEqual(mshWiredLog.signalInfo, { kind: 'OverWire' });
   assert.deepEqual(punchLog.signalInfo, {
     signalStrength: 4,
     rssiDbm: -98,
