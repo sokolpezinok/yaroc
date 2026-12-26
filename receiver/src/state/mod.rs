@@ -21,8 +21,8 @@ mod meshtastic;
 mod timeouts;
 mod types;
 
-pub use cellular::CellularNodeStatus;
-pub use meshtastic::MeshtasticNodeStatus;
+pub use cellular::{CellularNodeStatus, CellularState};
+pub use meshtastic::{MeshtasticNodeStatus, MeshtasticState};
 use timeouts::NodeTimeouts;
 pub use types::{Event, NodeInfo, SignalInfo};
 
@@ -471,7 +471,10 @@ mod tests {
             Some(voltage_to_percent(3847))
         );
         assert_eq!(node_infos[0].cpu_temperature, Some(47.0));
-        std::assert_matches!(node_infos[0].signal_info, SignalInfo::Cell(_));
+        std::assert_matches!(
+            node_infos[0].signal_info,
+            SignalInfo::Cellular(CellularState::Cell(_))
+        );
 
         let single = state.node_info(MacAddress::default()).unwrap();
         assert_eq!(single.name, "spe01");
@@ -518,7 +521,10 @@ mod tests {
             .await
             .expect("publish_node_infos should trigger immediately on cellular disconnect");
         assert_eq!(node_infos.len(), 1);
-        assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
+        assert_eq!(
+            node_infos[0].signal_info,
+            SignalInfo::Cellular(CellularState::Disconnected)
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -546,7 +552,10 @@ mod tests {
         // Consume the initial new-node notification
         let node_infos = state.publish_node_infos().await;
         assert_eq!(node_infos.len(), 1);
-        std::assert_matches!(node_infos[0].signal_info, SignalInfo::Cell(_));
+        std::assert_matches!(
+            node_infos[0].signal_info,
+            SignalInfo::Cellular(CellularState::Cell(_))
+        );
 
         // Activity before the timeout expires should reset the timer
         tokio::time::advance(Duration::from_secs(80)).await;
@@ -558,7 +567,10 @@ mod tests {
                 .is_err(),
             "cellular node should not time out before cellular_timeout elapses since last update"
         );
-        std::assert_matches!(state.node_infos()[0].signal_info, SignalInfo::Cell(_));
+        std::assert_matches!(
+            state.node_infos()[0].signal_info,
+            SignalInfo::Cellular(CellularState::Cell(_))
+        );
 
         // Advancing past the remaining timeout should mark the node disconnected
         tokio::time::advance(Duration::from_secs(40)).await;
@@ -566,12 +578,18 @@ mod tests {
             .await
             .expect("publish_node_infos should trigger on cellular timeout");
         assert_eq!(node_infos.len(), 1);
-        assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
+        assert_eq!(
+            node_infos[0].signal_info,
+            SignalInfo::Cellular(CellularState::Disconnected)
+        );
         assert!(!state.timeouts.has_pending(&mac));
 
         // Reconnecting after timeout should re-arm the timeout
         state.status_update(&buffer, mac, now).unwrap();
-        std::assert_matches!(state.node_infos()[0].signal_info, SignalInfo::Cell(_));
+        std::assert_matches!(
+            state.node_infos()[0].signal_info,
+            SignalInfo::Cellular(CellularState::Cell(_))
+        );
         assert!(state.timeouts.has_pending(&mac));
 
         tokio::time::advance(Duration::from_secs(121)).await;
@@ -579,7 +597,10 @@ mod tests {
             .await
             .expect("publish_node_infos should trigger again after reconnect timeout");
         assert_eq!(node_infos.len(), 1);
-        assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
+        assert_eq!(
+            node_infos[0].signal_info,
+            SignalInfo::Cellular(CellularState::Disconnected)
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -607,7 +628,10 @@ mod tests {
         // Consume the initial new-node notification
         let node_infos = state.publish_node_infos().await;
         assert_eq!(node_infos[0].last_update, Some(t1));
-        assert_eq!(node_infos[0].signal_info, SignalInfo::Connected);
+        assert_eq!(
+            node_infos[0].signal_info,
+            SignalInfo::Cellular(CellularState::Connected)
+        );
         assert_eq!(
             node_infos[0].signal_info.signal_strength(),
             SignalStrength::Weak
@@ -629,14 +653,20 @@ mod tests {
 
         let node_infos = state.node_infos();
         assert_eq!(node_infos[0].last_update, Some(now));
-        assert_eq!(node_infos[0].signal_info, SignalInfo::Connected);
+        assert_eq!(
+            node_infos[0].signal_info,
+            SignalInfo::Cellular(CellularState::Connected)
+        );
 
         // A signal-less connected node still times out to Disconnected
         tokio::time::advance(Duration::from_secs(121)).await;
         let node_infos = tokio::time::timeout(Duration::from_secs(1), state.publish_node_infos())
             .await
             .expect("publish_node_infos should trigger on timeout for signal-less node");
-        assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
+        assert_eq!(
+            node_infos[0].signal_info,
+            SignalInfo::Cellular(CellularState::Disconnected)
+        );
 
         // Receiving a punch reconnects the node as Connected even without a MiniCallHome
         let punch = SiPunch::new_send_last_record(1715004, 47, t2, 2).raw;
@@ -650,7 +680,10 @@ mod tests {
         state.punches(&punch_buf, mac, now).unwrap();
 
         let node_infos = state.node_infos();
-        assert_eq!(node_infos[0].signal_info, SignalInfo::Connected);
+        assert_eq!(
+            node_infos[0].signal_info,
+            SignalInfo::Cellular(CellularState::Connected)
+        );
     }
 
     #[tokio::test]
@@ -776,12 +809,12 @@ mod tests {
         );
         assert_eq!(
             node_infos[0].signal_info,
-            SignalInfo::Meshtastic(LoraSignalInfo {
+            SignalInfo::Meshtastic(MeshtasticState::LoRa(LoraSignalInfo {
                 rssi_dbm: -90,
                 snr: 4.5,
                 hop_count: 0,
                 distance: None
-            })
+            }))
         );
     }
 
@@ -811,12 +844,12 @@ mod tests {
         assert_eq!(node_infos[0].battery_percentage, Some(47));
         assert_eq!(
             node_infos[0].signal_info,
-            SignalInfo::Meshtastic(LoraSignalInfo {
+            SignalInfo::Meshtastic(MeshtasticState::LoRa(LoraSignalInfo {
                 rssi_dbm: -98,
                 snr: 4.0,
                 hop_count: 0,
                 distance: None
-            })
+            }))
         );
 
         let mesh_packet = MeshPacket {
@@ -832,7 +865,10 @@ mod tests {
             .unwrap();
         let node_infos = state.node_infos();
         assert_eq!(node_infos.len(), 1);
-        assert_eq!(node_infos[0].signal_info, SignalInfo::MeshtasticOverWire);
+        assert_eq!(
+            node_infos[0].signal_info,
+            SignalInfo::Meshtastic(MeshtasticState::OverWire)
+        );
         assert_eq!(
             node_infos[0].signal_info.signal_strength(),
             SignalStrength::Excellent
@@ -881,7 +917,10 @@ mod tests {
         );
 
         let node_info = status.serialize();
-        std::assert_matches!(node_info.signal_info, SignalInfo::Meshtastic(_));
+        std::assert_matches!(
+            node_info.signal_info,
+            SignalInfo::Meshtastic(MeshtasticState::LoRa(_))
+        );
 
         // Consume the new_node notification
         state.publish_node_infos().await;
@@ -893,7 +932,10 @@ mod tests {
         let node_infos = state.publish_node_infos().await;
 
         assert_eq!(node_infos.len(), 1);
-        assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
+        assert_eq!(
+            node_infos[0].signal_info,
+            SignalInfo::Meshtastic(MeshtasticState::Disconnected)
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -921,7 +963,10 @@ mod tests {
             .await
             .expect("publish_node_infos should trigger immediately");
         assert_eq!(node_infos.len(), 1);
-        assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
+        assert_eq!(
+            node_infos[0].signal_info,
+            SignalInfo::Cellular(CellularState::Disconnected)
+        );
         assert_eq!(node_infos[0].last_update, None);
 
         // No duplicate notification should be pending
@@ -959,7 +1004,10 @@ mod tests {
         let node_infos = tokio::time::timeout(Duration::from_secs(1), state.publish_node_infos())
             .await
             .expect("publish_node_infos should trigger on cellular timeout");
-        assert_eq!(node_infos[0].signal_info, SignalInfo::Disconnected);
+        assert_eq!(
+            node_infos[0].signal_info,
+            SignalInfo::Cellular(CellularState::Disconnected)
+        );
         assert_eq!(node_infos[0].last_update, Some(t1));
     }
 

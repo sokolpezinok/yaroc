@@ -1,35 +1,28 @@
 use chrono::{DateTime, FixedOffset};
 use meshtastic::protobufs::ServiceEnvelope;
 
+use super::cellular::CellularState;
+use super::meshtastic::MeshtasticState;
 use crate::logs::{CellularLogMessage, SiPunchLog};
-use crate::meshtastic::{LoraSignalInfo, MeshtasticLog};
+use crate::meshtastic::MeshtasticLog;
 use yaroc_common::punch::SiPunch;
-use yaroc_common::status::{CellSignalInfo, SignalStrength};
+use yaroc_common::status::SignalStrength;
 
 /// Connection type and signal details of a fleet node.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SignalInfo {
-    /// The node is disconnected or has timed out.
-    Disconnected,
-    /// Connected without cellular signal metrics (e.g., Wi-Fi/Ethernet or before status telemetry).
-    Connected,
-    /// Connected via cellular network.
-    Cell(CellSignalInfo),
-    /// Connected via Meshtastic network.
-    Meshtastic(LoraSignalInfo),
-    /// Connected via a USB cable or over MQTT. No LoRa transmission involved.
-    MeshtasticOverWire,
+    /// A cellular node's connection and signal state.
+    Cellular(CellularState),
+    /// A Meshtastic node's connection and signal state.
+    Meshtastic(MeshtasticState),
 }
 
 impl SignalInfo {
     /// Returns the [`SignalStrength`] corresponding to this connection type.
     pub fn signal_strength(&self) -> SignalStrength {
         match self {
-            SignalInfo::Cell(cell_signal_info) => cell_signal_info.signal_strength(),
-            SignalInfo::Meshtastic(rssi_snr) => rssi_snr.signal_strength(),
-            SignalInfo::MeshtasticOverWire => SignalStrength::Excellent,
-            SignalInfo::Connected => SignalStrength::Weak,
-            SignalInfo::Disconnected => SignalStrength::Disconnected,
+            SignalInfo::Cellular(state) => state.signal_strength(),
+            SignalInfo::Meshtastic(state) => state.signal_strength(),
         }
     }
 }
@@ -80,20 +73,25 @@ pub enum Event {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use yaroc_common::status::CellNetworkType;
+    use crate::meshtastic::LoraSignalInfo;
+    use yaroc_common::status::{CellNetworkType, CellSignalInfo};
 
     #[test]
     fn test_signal_info_strength() {
         assert_eq!(
-            SignalInfo::Disconnected.signal_strength(),
+            SignalInfo::Cellular(CellularState::Disconnected).signal_strength(),
             SignalStrength::Disconnected
         );
         assert_eq!(
-            SignalInfo::Connected.signal_strength(),
+            SignalInfo::Meshtastic(MeshtasticState::Disconnected).signal_strength(),
+            SignalStrength::Disconnected
+        );
+        assert_eq!(
+            SignalInfo::Cellular(CellularState::Connected).signal_strength(),
             SignalStrength::Weak
         );
         assert_eq!(
-            SignalInfo::MeshtasticOverWire.signal_strength(),
+            SignalInfo::Meshtastic(MeshtasticState::OverWire).signal_strength(),
             SignalStrength::Excellent
         );
 
@@ -104,13 +102,13 @@ mod tests {
             cellid: None,
         };
         assert_eq!(
-            SignalInfo::Cell(cell).signal_strength(),
+            SignalInfo::Cellular(CellularState::Cell(cell)).signal_strength(),
             SignalStrength::Excellent
         );
 
         let rssi_snr = LoraSignalInfo::new(-90, 4.0, 0).unwrap();
         assert_eq!(
-            SignalInfo::Meshtastic(rssi_snr.clone()).signal_strength(),
+            SignalInfo::Meshtastic(MeshtasticState::LoRa(rssi_snr.clone())).signal_strength(),
             rssi_snr.signal_strength()
         );
     }

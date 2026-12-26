@@ -13,7 +13,7 @@ use yaroc_common::status::{CellSignalInfo, SignalStrength, voltage_to_percent};
 
 /// Connection and cellular signal state of a cellular node.
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
-enum CellularState {
+pub enum CellularState {
     /// The node is disconnected or has timed out.
     #[default]
     Disconnected,
@@ -21,6 +21,17 @@ enum CellularState {
     Connected,
     /// Connected with cellular signal metrics.
     Cell(CellSignalInfo),
+}
+
+impl CellularState {
+    /// Returns the signal strength of the cellular connection.
+    pub fn signal_strength(&self) -> SignalStrength {
+        match self {
+            Self::Disconnected => SignalStrength::Disconnected,
+            Self::Connected => SignalStrength::Weak,
+            Self::Cell(cell_signal_info) => cell_signal_info.signal_strength(),
+        }
+    }
 }
 
 /// Tracks the diagnostic status and accumulated station codes of a cellular node.
@@ -130,15 +141,9 @@ impl CellularNodeStatus {
 
     /// Converts the cellular node status into a standard, serializable [`NodeInfo`].
     pub fn serialize(&self) -> NodeInfo {
-        let signal_info = match self.state {
-            CellularState::Disconnected => SignalInfo::Disconnected,
-            CellularState::Connected => SignalInfo::Connected,
-            CellularState::Cell(signal_info) => SignalInfo::Cell(signal_info),
-        };
-
         NodeInfo {
             name: self.host_info.name.clone(),
-            signal_info,
+            signal_info: SignalInfo::Cellular(self.state),
             battery_percentage: self.battery_percentage,
             cpu_temperature: self.cpu_temperature,
             codes: self.codes.iter().copied().collect(),
@@ -149,11 +154,7 @@ impl CellularNodeStatus {
 
     /// Returns the signal strength of the cellular connection.
     pub fn signal_strength(&self) -> SignalStrength {
-        match self.state {
-            CellularState::Disconnected => SignalStrength::Disconnected,
-            CellularState::Connected => SignalStrength::Weak,
-            CellularState::Cell(cell_signal_info) => cell_signal_info.signal_strength(),
-        }
+        self.state.signal_strength()
     }
 }
 
@@ -286,7 +287,10 @@ mod tests {
         };
         assert!(status.apply_log(&disconnected, t2));
         assert!(!status.is_connected());
-        assert_eq!(status.serialize().signal_info, SignalInfo::Disconnected);
+        assert_eq!(
+            status.serialize().signal_info,
+            SignalInfo::Cellular(CellularState::Disconnected)
+        );
         assert_eq!(status.serialize().last_update, Some(t1));
 
         let dev_event = CellularLogMessage::DeviceEvent {
@@ -296,7 +300,10 @@ mod tests {
         };
         assert!(!status.apply_log(&dev_event, t2));
         assert!(status.is_connected());
-        assert_eq!(status.serialize().signal_info, SignalInfo::Connected);
+        assert_eq!(
+            status.serialize().signal_info,
+            SignalInfo::Cellular(CellularState::Connected)
+        );
     }
 
     #[test]

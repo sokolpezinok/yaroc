@@ -8,10 +8,11 @@ use super::types::{NodeInfo, SignalInfo};
 use crate::logs::SiPunchLog;
 use crate::meshtastic::{LoraSignalInfo, MeshtasticLog, MshMetrics};
 use yaroc_common::punch::SiPunch;
+use yaroc_common::status::SignalStrength;
 
 /// Connection and radio signal state of a Meshtastic node.
 #[derive(Default, Clone, Debug, PartialEq)]
-enum MeshtasticState {
+pub enum MeshtasticState {
     /// The node is disconnected or has timed out.
     #[default]
     Disconnected,
@@ -19,6 +20,17 @@ enum MeshtasticState {
     OverWire,
     /// Connected over LoRa with RSSI and SNR metrics.
     LoRa(LoraSignalInfo),
+}
+
+impl MeshtasticState {
+    /// Returns the signal strength of the Meshtastic connection.
+    pub fn signal_strength(&self) -> SignalStrength {
+        match self {
+            Self::Disconnected => SignalStrength::Disconnected,
+            Self::OverWire => SignalStrength::Excellent,
+            Self::LoRa(rssi_snr) => rssi_snr.signal_strength(),
+        }
+    }
 }
 
 /// Tracks the diagnostic status and accumulated station codes of a Meshtastic node.
@@ -123,14 +135,9 @@ impl MeshtasticNodeStatus {
 
     /// Serializes this Meshtastic node status into a standard [`NodeInfo`].
     pub fn serialize(&self) -> NodeInfo {
-        let signal_info = match &self.state {
-            MeshtasticState::Disconnected => SignalInfo::Disconnected,
-            MeshtasticState::OverWire => SignalInfo::MeshtasticOverWire,
-            MeshtasticState::LoRa(rssi_snr) => SignalInfo::Meshtastic(rssi_snr.clone()),
-        };
         NodeInfo {
             name: self.name.clone(),
-            signal_info,
+            signal_info: SignalInfo::Meshtastic(self.state.clone()),
             battery_percentage: self.battery_percentage,
             cpu_temperature: None,
             codes: self.codes.iter().copied().collect(),
@@ -194,14 +201,20 @@ mod tests {
         );
 
         let node_info = status.serialize();
-        assert_matches!(node_info.signal_info, SignalInfo::Meshtastic(_));
+        assert_matches!(
+            node_info.signal_info,
+            SignalInfo::Meshtastic(MeshtasticState::LoRa(_))
+        );
         assert!(node_info.last_update.is_some());
 
         let last_update = node_info.last_update;
         // Disconnect clears previous LoraSignalInfo and leaves last_update unchanged
         status.disconnect();
         let node_info_disconnected = status.serialize();
-        assert_eq!(node_info_disconnected.signal_info, SignalInfo::Disconnected);
+        assert_eq!(
+            node_info_disconnected.signal_info,
+            SignalInfo::Meshtastic(MeshtasticState::Disconnected)
+        );
         assert_eq!(node_info_disconnected.last_update, last_update);
 
         // Punch without LoraSignalInfo reconnects as OverWire without resurrecting stale LoraSignalInfo
@@ -211,7 +224,7 @@ mod tests {
         let node_info_reconnected = status.serialize();
         assert_eq!(
             node_info_reconnected.signal_info,
-            SignalInfo::MeshtasticOverWire
+            SignalInfo::Meshtastic(MeshtasticState::OverWire)
         );
     }
 
@@ -234,7 +247,10 @@ mod tests {
         status.apply_log(&battery_log, now);
         let info = status.serialize();
         assert_eq!(info.battery_percentage, Some(72));
-        assert_matches!(info.signal_info, SignalInfo::Meshtastic(_));
+        assert_matches!(
+            info.signal_info,
+            SignalInfo::Meshtastic(MeshtasticState::LoRa(_))
+        );
 
         let pos_log = MeshtasticLog {
             metrics: MshMetrics::Position(Position {
@@ -252,7 +268,7 @@ mod tests {
         assert!(status.position.is_some());
         assert_eq!(
             status.serialize().signal_info,
-            SignalInfo::MeshtasticOverWire
+            SignalInfo::Meshtastic(MeshtasticState::OverWire)
         );
     }
 
