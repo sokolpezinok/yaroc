@@ -118,7 +118,7 @@ The callback passed to `client.start()` receives a `YarocEvent` union:
 | `{ type: 'SiPunch' }` | `SiPunch` | Individual punch event (card number, code, time, mode). |
 | `{ type: 'CellularLog' }` | `CellularLogPayload` | Cellular modem updates and disconnects (`signalStrength` `0`–`4` bars, optional `signalInfo` with `signalStrength`, `networkType`, RSRP & SNR, and optional battery %). |
 | `{ type: 'MeshtasticLog' }` | `MeshtasticLogPayload` | Meshtastic radio packets and timeouts (sender MAC address, `signalStrength` `0`–`4` bars, optional `rssiSnr`, gateway ID & channel, message text). |
-| `{ type: 'NodeInfos' }` | `NodeInfo[]` | Periodic status report of nodes (`signalStrength` 0–4 bars, `networkType`, battery %, CPU temperature, punch codes). |
+| `{ type: 'NodeInfos' }` | `NodeInfo[]` | Periodic status report of nodes (`signalStrength` 0–4 bars, optional `signalInfo` discriminated by `kind`: `'Cellular'` or `'Meshtastic'`, battery %, CPU temperature, punch codes). |
 
 You can also look up a single node's latest state synchronously at any time via `client.getNodeInfo(macAddress)` (e.g. `client.getNodeInfo(event.payload.macAddress)` or `client.getNodeInfo(punchLog.hostInfo.macAddress)`) without waiting for the next `NodeInfos` event. It returns `null` until at least one message from that node has been received (even if configured in `dns`).
 
@@ -134,8 +134,8 @@ You can also look up a single node's latest state synchronously at any time via 
 
 ### Network Type (`NetworkType`)
 
-`networkType` on `NodeInfo` and `CellSignalInfo` (when known; omitted when disconnected, unrecognized, or wired) is one of:
-`'NbIotEcl0' | 'NbIotEcl1' | 'NbIotEcl2' | 'LteM' | 'Umts' | 'Lte' | 'Nr5g' | 'LoRa'`.
+`networkType` on `CellSignalInfo` (when known; omitted when unrecognized) is one of:
+`'NbIotEcl0' | 'NbIotEcl1' | 'NbIotEcl2' | 'LteM' | 'Umts' | 'Lte' | 'Nr5g'`.
 
 ## Running the Example
 

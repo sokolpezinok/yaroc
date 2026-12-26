@@ -5,7 +5,7 @@ use yaroc_common::status::{
     SignalStrength as SignalStrengthRs,
 };
 use yaroc_receiver::meshtastic::RssiSnr as RssiSnrRs;
-use yaroc_receiver::state::{NodeInfo as NodeInfoRs, SignalInfo};
+use yaroc_receiver::state::{NodeInfo as NodeInfoRs, SignalInfo as SignalInfoRs};
 use yaroc_receiver::system_info::HostInfo as HostInfoRs;
 
 #[napi]
@@ -49,7 +49,6 @@ pub enum NetworkType {
     Umts,
     Lte,
     Nr5g,
-    LoRa,
 }
 
 impl NetworkType {
@@ -63,16 +62,6 @@ impl NetworkType {
             CellNetworkTypeRs::Umts => Some(Self::Umts),
             CellNetworkTypeRs::Lte => Some(Self::Lte),
             CellNetworkTypeRs::Nr5g => Some(Self::Nr5g),
-        }
-    }
-
-    pub(crate) fn from_signal_info(signal_info: &SignalInfo) -> Option<Self> {
-        match signal_info {
-            SignalInfo::Cell(cell) => Self::from_cell(cell.network_type),
-            SignalInfo::Meshtastic(_) => Some(Self::LoRa),
-            SignalInfo::MeshtasticOverWire | SignalInfo::Connected | SignalInfo::Disconnected => {
-                None
-            }
         }
     }
 }
@@ -164,6 +153,30 @@ pub struct MeshtasticLogPayload {
     pub gateway_id: Option<String>,
 }
 
+#[napi(discriminant = "kind")]
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(tag = "kind")]
+pub enum SignalInfo {
+    Cellular { info: CellSignalInfo },
+    Meshtastic { info: RssiSnr },
+}
+
+impl SignalInfo {
+    pub(crate) fn from_signal_info(signal_info: &SignalInfoRs) -> Option<Self> {
+        match signal_info {
+            SignalInfoRs::Cell(cell) => Some(Self::Cellular {
+                info: CellSignalInfo::from(cell),
+            }),
+            SignalInfoRs::Meshtastic(rssi_snr) => Some(Self::Meshtastic {
+                info: RssiSnr::from(rssi_snr),
+            }),
+            SignalInfoRs::MeshtasticOverWire
+            | SignalInfoRs::Connected
+            | SignalInfoRs::Disconnected => None,
+        }
+    }
+}
+
 #[napi(object)]
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -171,7 +184,7 @@ pub struct NodeInfo {
     pub name: String,
     pub signal_strength: SignalStrength,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub network_type: Option<NetworkType>,
+    pub signal_info: Option<SignalInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub battery_percentage: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -185,7 +198,7 @@ pub struct NodeInfo {
 
 impl From<NodeInfoRs> for NodeInfo {
     fn from(node: NodeInfoRs) -> Self {
-        let network_type = NetworkType::from_signal_info(&node.signal_info);
+        let signal_info = SignalInfo::from_signal_info(&node.signal_info);
         let cpu_temperature = node
             .cpu_temperature
             .filter(|t| t.is_finite())
@@ -193,7 +206,7 @@ impl From<NodeInfoRs> for NodeInfo {
         Self {
             name: node.name,
             signal_strength: node.signal_info.signal_strength().into(),
-            network_type,
+            signal_info,
             battery_percentage: node.battery_percentage.map(u32::from),
             cpu_temperature,
             codes: node.codes,
@@ -206,20 +219,10 @@ impl From<NodeInfoRs> for NodeInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use yaroc_receiver::state::{NodeInfo as NodeInfoRs, SignalInfo};
 
     #[test]
     fn test_network_type_conversions_and_serialization() {
         assert_eq!(NetworkType::from_cell(CellNetworkTypeRs::Unknown), None);
-        assert_eq!(
-            NetworkType::from_signal_info(&SignalInfo::MeshtasticOverWire),
-            None
-        );
-        assert_eq!(NetworkType::from_signal_info(&SignalInfo::Connected), None);
-        assert_eq!(
-            NetworkType::from_signal_info(&SignalInfo::Disconnected),
-            None
-        );
         for (rs_type, expected_str) in [
             (CellNetworkTypeRs::NbIotEcl0, "NbIotEcl0"),
             (CellNetworkTypeRs::NbIotEcl1, "NbIotEcl1"),
@@ -235,17 +238,13 @@ mod tests {
                 serde_json::json!(expected_str)
             );
         }
-        assert_eq!(
-            serde_json::to_value(NetworkType::LoRa).unwrap(),
-            serde_json::json!("LoRa")
-        );
     }
 
     #[test]
     fn test_node_info_from_filters_non_finite_temp_and_rounds() {
         let base = || NodeInfoRs {
             name: "spe01".to_string(),
-            signal_info: SignalInfo::Cell(CellSignalInfoRs {
+            signal_info: SignalInfoRs::Cell(CellSignalInfoRs {
                 network_type: CellNetworkTypeRs::Lte,
                 rsrp_dbm: -85,
                 snr_cb: 150,
@@ -304,5 +303,54 @@ mod tests {
         assert_eq!(obj["signalStrength"], serde_json::json!(1));
         assert_eq!(obj["rsrpDbm"], serde_json::json!(-95));
         assert_eq!(obj["snr"], serde_json::json!(4.5));
+    }
+
+    #[test]
+    fn test_signal_info_conversions_and_serialization() {
+        assert_eq!(
+            SignalInfo::from_signal_info(&SignalInfoRs::MeshtasticOverWire),
+            None
+        );
+        assert_eq!(SignalInfo::from_signal_info(&SignalInfoRs::Connected), None);
+        assert_eq!(
+            SignalInfo::from_signal_info(&SignalInfoRs::Disconnected),
+            None
+        );
+
+        let cell = SignalInfo::from_signal_info(&SignalInfoRs::Cell(CellSignalInfoRs {
+            network_type: CellNetworkTypeRs::Lte,
+            rsrp_dbm: -85,
+            snr_cb: 150,
+            cellid: None,
+        }))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&cell).unwrap(),
+            serde_json::json!({
+                "kind": "Cellular",
+                "info": {
+                    "signalStrength": 4,
+                    "networkType": "Lte",
+                    "rsrpDbm": -85,
+                    "snr": 15.0
+                }
+            })
+        );
+
+        let mesh = SignalInfo::from_signal_info(&SignalInfoRs::Meshtastic(
+            RssiSnrRs::new(-110, -2.5, 1).unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&mesh).unwrap(),
+            serde_json::json!({
+                "kind": "Meshtastic",
+                "info": {
+                    "rssiDbm": -110,
+                    "snr": -2.5,
+                    "hopCount": 1
+                }
+            })
+        );
     }
 }

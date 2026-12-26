@@ -10,5 +10,5 @@ pub use events::YarocEvent;
 pub use punch::{SiPunch, SiPunchLog};
 pub use status::{
     CellSignalInfo, CellularLogPayload, HostInfo, MeshtasticLogPayload, NetworkType, NodeInfo,
-    RssiSnr, SignalStrength,
+    RssiSnr, SignalInfo, SignalStrength,
 };

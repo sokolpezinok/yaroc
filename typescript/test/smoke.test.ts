@@ -9,6 +9,7 @@ import {
   NodeInfo,
   RssiSnr,
   SiPunchLog,
+  SignalInfo,
   SignalStrength,
   YarocEvent,
 } from '../index';
@@ -73,11 +74,16 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
   assert.equal(SignalStrength.Good, 3);
   assert.equal(SignalStrength.Excellent, 4);
 
-  const networkType: NetworkType = 'LoRa';
+  const rssiSnr: RssiSnr = {
+    rssiDbm: -98,
+    snr: 6.5,
+    hopCount: 1,
+  };
+  const mshSignalInfo: SignalInfo = { kind: 'Meshtastic', info: rssiSnr };
   const nodeInfo: NodeInfo = {
     name: 'spe01',
     signalStrength: SignalStrength.Good,
-    networkType,
+    signalInfo: mshSignalInfo,
     batteryPercentage: 84,
     cpuTemperature: 42.5,
     codes: [31],
@@ -86,28 +92,38 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
   const event: YarocEvent = { type: 'NodeInfos', payload: [nodeInfo] };
   if ('type' in event && event.type === 'NodeInfos') {
     assert.equal(event.payload[0].signalStrength, 3);
-    assert.equal(event.payload[0].networkType, 'LoRa');
     assert.equal(event.payload[0].cpuTemperature, 42.5);
+    assert.deepEqual(event.payload[0].signalInfo, {
+      kind: 'Meshtastic',
+      info: { rssiDbm: -98, snr: 6.5, hopCount: 1 },
+    });
   } else {
     assert.fail('Expected NodeInfos YarocEvent');
   }
 
+  const networkType: NetworkType = 'Nr5g';
   const signalInfo: CellSignalInfo = {
     signalStrength: SignalStrength.Good,
-    networkType: 'Nr5g',
+    networkType,
     rsrpDbm: -85,
     snr: 12.0,
   };
+  const cellNodeInfo: NodeInfo = {
+    name: 'spe02',
+    signalStrength: SignalStrength.Good,
+    signalInfo: { kind: 'Cellular', info: signalInfo },
+    codes: [],
+  };
+  assert.equal(cellNodeInfo.signalInfo?.kind, 'Cellular');
+  if (cellNodeInfo.signalInfo?.kind === 'Cellular') {
+    assert.equal(cellNodeInfo.signalInfo.info.rsrpDbm, -85);
+  }
+
   const cellLog: CellularLogPayload = {
     macAddress: '1234567890ab',
     text: 'spe01 12:00:00',
     signalStrength: SignalStrength.Good,
     signalInfo,
-  };
-  const rssiSnr: RssiSnr = {
-    rssiDbm: -98,
-    snr: 6.5,
-    hopCount: 1,
   };
   const mshLog: MeshtasticLogPayload = {
     macAddress: 'deadbeef',

@@ -287,16 +287,37 @@ mod tests {
 
         let json = serde_json::to_value(&js_event).unwrap();
         assert_eq!(json["payload"][0]["signalStrength"], serde_json::json!(4));
-        assert_eq!(json["payload"][0]["networkType"], serde_json::json!("Lte"));
+        assert_eq!(
+            json["payload"][0]["signalInfo"],
+            serde_json::json!({
+                "kind": "Cellular",
+                "info": {
+                    "signalStrength": 4,
+                    "networkType": "Lte",
+                    "rsrpDbm": -85,
+                    "snr": 15.0
+                }
+            })
+        );
         assert_eq!(
             json["payload"][0]["cpuTemperature"],
             serde_json::json!(47.2)
         );
         assert_eq!(json["payload"][1]["signalStrength"], serde_json::json!(3));
-        assert_eq!(json["payload"][1]["networkType"], serde_json::json!("LoRa"));
+        assert_eq!(
+            json["payload"][1]["signalInfo"],
+            serde_json::json!({
+                "kind": "Meshtastic",
+                "info": {
+                    "rssiDbm": -110,
+                    "snr": -2.5,
+                    "hopCount": 1
+                }
+            })
+        );
         assert_eq!(json["payload"][2]["signalStrength"], serde_json::json!(0));
         let disc_obj = json["payload"][2].as_object().unwrap();
-        assert!(!disc_obj.contains_key("networkType"));
+        assert!(!disc_obj.contains_key("signalInfo"));
         assert!(!disc_obj.contains_key("cpuTemperature"));
         assert!(!disc_obj.contains_key("batteryPercentage"));
     }
@@ -467,7 +488,17 @@ mod tests {
         let node = cache.get("1234567890ab").unwrap();
         assert_eq!(node.name, "spe01");
         assert_eq!(node.signal_strength, SignalStrength::Excellent);
-        assert_eq!(node.network_type, Some(NetworkType::Lte));
+        assert_eq!(
+            node.signal_info,
+            Some(crate::status::SignalInfo::Cellular {
+                info: CellSignalInfo {
+                    signal_strength: SignalStrength::Excellent,
+                    network_type: Some(NetworkType::Lte),
+                    rsrp_dbm: -85,
+                    snr: 15.0,
+                }
+            })
+        );
         assert_eq!(node.cpu_temperature, Some(47.2));
         assert_eq!(node.battery_percentage, Some(88));
         assert!(node.codes.is_empty());
@@ -515,7 +546,7 @@ mod tests {
 
         let node = cache.get("1234567890ab").unwrap();
         assert_eq!(node.signal_strength, SignalStrength::Disconnected);
-        assert_eq!(node.network_type, None);
+        assert_eq!(node.signal_info, None);
 
         // NodeInfos immediately after explicit cellular disconnect does NOT re-emit CellularLog
         let post_disc_events = cache.process_event(
