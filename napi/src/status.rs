@@ -120,17 +120,19 @@ pub struct CellularLogPayload {
 }
 
 #[napi(object)]
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub struct RssiSnr {
+pub struct LoraSignalInfo {
+    pub signal_strength: SignalStrength,
     pub rssi_dbm: i32,
     pub snr: f64,
     pub hop_count: u32,
 }
 
-impl From<&RssiSnrRs> for RssiSnr {
+impl From<&RssiSnrRs> for LoraSignalInfo {
     fn from(rssi_snr: &RssiSnrRs) -> Self {
         Self {
+            signal_strength: rssi_snr.signal_strength().into(),
             rssi_dbm: i32::from(rssi_snr.rssi_dbm),
             snr: f64::from(rssi_snr.snr),
             hop_count: u32::from(rssi_snr.hop_count),
@@ -146,7 +148,7 @@ pub struct MeshtasticLogPayload {
     pub text: String,
     pub signal_strength: SignalStrength,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub rssi_snr: Option<RssiSnr>,
+    pub signal_info: Option<LoraSignalInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -158,7 +160,7 @@ pub struct MeshtasticLogPayload {
 #[serde(tag = "kind")]
 pub enum SignalInfo {
     Cellular { info: CellSignalInfo },
-    Meshtastic { info: RssiSnr },
+    Lora { info: LoraSignalInfo },
 }
 
 impl SignalInfo {
@@ -167,8 +169,8 @@ impl SignalInfo {
             SignalInfoRs::Cell(cell) => Some(Self::Cellular {
                 info: CellSignalInfo::from(cell),
             }),
-            SignalInfoRs::Meshtastic(rssi_snr) => Some(Self::Meshtastic {
-                info: RssiSnr::from(rssi_snr),
+            SignalInfoRs::Meshtastic(rssi_snr) => Some(Self::Lora {
+                info: LoraSignalInfo::from(rssi_snr),
             }),
             SignalInfoRs::MeshtasticOverWire
             | SignalInfoRs::Connected
@@ -344,8 +346,9 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&mesh).unwrap(),
             serde_json::json!({
-                "kind": "Meshtastic",
+                "kind": "Lora",
                 "info": {
+                    "signalStrength": 3,
                     "rssiDbm": -110,
                     "snr": -2.5,
                     "hopCount": 1

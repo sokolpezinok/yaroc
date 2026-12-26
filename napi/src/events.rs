@@ -7,7 +7,8 @@ use yaroc_receiver::system_info::MacAddress;
 
 use crate::punch::{SiPunch, SiPunchLog};
 use crate::status::{
-    CellSignalInfo, CellularLogPayload, MeshtasticLogPayload, NodeInfo, RssiSnr, SignalStrength,
+    CellSignalInfo, CellularLogPayload, LoraSignalInfo, MeshtasticLogPayload, NodeInfo,
+    SignalStrength,
 };
 
 #[derive(Serialize, Clone)]
@@ -51,11 +52,14 @@ fn convert_event(event: EventRs) -> Option<YarocEvent> {
         ),
         EventRs::SiPunch(si_punch) => Some(YarocEvent::SiPunch(SiPunch::from(&si_punch))),
         EventRs::MeshtasticLog(msh_log, service_envelope) => {
+            let signal_info = msh_log.rssi_snr.as_ref().map(LoraSignalInfo::from);
+            let signal_strength =
+                signal_info.as_ref().map_or(SignalStrength::Excellent, |s| s.signal_strength);
             Some(YarocEvent::MeshtasticLog(MeshtasticLogPayload {
                 mac_address: msh_log.host_info.mac_address.to_string(),
                 text: format!("{msh_log}"),
-                signal_strength: msh_log.signal_strength().into(),
-                rssi_snr: msh_log.rssi_snr.as_ref().map(RssiSnr::from),
+                signal_strength,
+                signal_info,
                 channel: Some(service_envelope.channel_id),
                 gateway_id: Some(service_envelope.gateway_id),
             }))
@@ -122,7 +126,7 @@ impl NodeCache {
                             mac_address,
                             text: format!("{name} timed out"),
                             signal_strength: SignalStrength::Disconnected,
-                            rssi_snr: None,
+                            signal_info: None,
                             channel: None,
                             gateway_id: None,
                         }));
@@ -307,8 +311,9 @@ mod tests {
         assert_eq!(
             json["payload"][1]["signalInfo"],
             serde_json::json!({
-                "kind": "Meshtastic",
+                "kind": "Lora",
                 "info": {
+                    "signalStrength": 3,
                     "rssiDbm": -110,
                     "snr": -2.5,
                     "hopCount": 1
@@ -379,12 +384,12 @@ mod tests {
         };
         assert_eq!(payload.mac_address, "deadbeef");
         assert_eq!(payload.signal_strength, SignalStrength::Excellent);
-        assert_eq!(payload.rssi_snr, None);
+        assert_eq!(payload.signal_info, None);
         assert_eq!(payload.channel.as_deref(), Some("LongFast"));
         assert_eq!(payload.gateway_id.as_deref(), Some("!11223344"));
         let wired_json = serde_json::to_value(&js_event).unwrap();
         let wired_obj = wired_json["payload"].as_object().unwrap();
-        assert!(!wired_obj.contains_key("rssiSnr"));
+        assert!(!wired_obj.contains_key("signalInfo"));
 
         let lora_log = MeshtasticLog {
             rssi_snr: Some(RssiSnrRs::new(-110, -2.5, 1).unwrap()),
@@ -397,8 +402,9 @@ mod tests {
         };
         assert_eq!(lora_payload.signal_strength, SignalStrength::Good);
         assert_eq!(
-            lora_payload.rssi_snr,
-            Some(RssiSnr {
+            lora_payload.signal_info,
+            Some(LoraSignalInfo {
+                signal_strength: SignalStrength::Good,
                 rssi_dbm: -110,
                 snr: -2.5,
                 hop_count: 1,
@@ -406,8 +412,13 @@ mod tests {
         );
         let lora_json = serde_json::to_value(&lora_event).unwrap();
         assert_eq!(
-            lora_json["payload"]["rssiSnr"],
-            serde_json::json!({ "rssiDbm": -110, "snr": -2.5, "hopCount": 1 })
+            lora_json["payload"]["signalInfo"],
+            serde_json::json!({
+                "signalStrength": 3,
+                "rssiDbm": -110,
+                "snr": -2.5,
+                "hopCount": 1
+            })
         );
     }
 
@@ -678,12 +689,12 @@ mod tests {
         assert_eq!(timeout_log.mac_address, "deadbeef");
         assert_eq!(timeout_log.text, "msh01 timed out");
         assert_eq!(timeout_log.signal_strength, SignalStrength::Disconnected);
-        assert_eq!(timeout_log.rssi_snr, None);
+        assert_eq!(timeout_log.signal_info, None);
         assert_eq!(timeout_log.channel, None);
         assert_eq!(timeout_log.gateway_id, None);
         let timeout_json = serde_json::to_value(&timeout_events[0]).unwrap();
         let timeout_obj = timeout_json["payload"].as_object().unwrap();
-        assert!(!timeout_obj.contains_key("rssiSnr"));
+        assert!(!timeout_obj.contains_key("signalInfo"));
         assert!(!timeout_obj.contains_key("channel"));
         assert!(!timeout_obj.contains_key("gatewayId"));
         assert!(matches!(timeout_events[1], YarocEvent::NodeInfos(_)));

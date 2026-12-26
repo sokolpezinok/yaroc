@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use yaroc_common::punch::SiPunch as SiPunchRs;
 use yaroc_receiver::logs::SiPunchLog as SiPunchLogRs;
 
-use crate::status::{HostInfo, RssiSnr};
+use crate::status::{HostInfo, LoraSignalInfo};
 
 #[napi(object)]
 #[derive(Serialize, Deserialize, Clone)]
@@ -27,14 +27,14 @@ impl From<&SiPunchRs> for SiPunch {
 }
 
 #[napi(object)]
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SiPunchLog {
     pub punch: SiPunch,
     pub latency_ms: f64,
     pub host_info: HostInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub rssi_snr: Option<RssiSnr>,
+    pub signal_info: Option<LoraSignalInfo>,
 }
 
 impl From<SiPunchLogRs> for SiPunchLog {
@@ -43,7 +43,7 @@ impl From<SiPunchLogRs> for SiPunchLog {
             punch: SiPunch::from(&log.punch),
             latency_ms: log.latency.num_milliseconds() as f64,
             host_info: HostInfo::from(log.host_info),
-            rssi_snr: log.rssi_snr.as_ref().map(RssiSnr::from),
+            signal_info: log.rssi_snr.as_ref().map(LoraSignalInfo::from),
         }
     }
 }
@@ -72,7 +72,7 @@ mod tests {
         });
         let omitted_json = serde_json::to_value(&without_radio).unwrap();
         let omitted_obj = omitted_json.as_object().unwrap();
-        assert!(!omitted_obj.contains_key("rssiSnr"));
+        assert!(!omitted_obj.contains_key("signalInfo"));
 
         let with_radio = SiPunchLog::from(SiPunchLogRs {
             punch,
@@ -82,8 +82,13 @@ mod tests {
         });
         let radio_json = serde_json::to_value(&with_radio).unwrap();
         assert_eq!(
-            radio_json["rssiSnr"],
-            serde_json::json!({ "rssiDbm": -108, "snr": -2.5, "hopCount": 2 })
+            radio_json["signalInfo"],
+            serde_json::json!({
+                "signalStrength": 3,
+                "rssiDbm": -108,
+                "snr": -2.5,
+                "hopCount": 2
+            })
         );
         assert_eq!(radio_json["hostInfo"]["name"], serde_json::json!("spe01"));
     }

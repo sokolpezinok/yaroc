@@ -114,17 +114,17 @@ The callback passed to `client.start()` receives a `YarocEvent` union:
 | Event / Status | Payload Type | Description |
 | :--- | :--- | :--- |
 | `{ status: 'initialized' }` | — | Emitted when background worker threads and MQTT connections are ready. |
-| `{ type: 'SiPunches' }` | `SiPunchLog[]` | Batch of SI punches with latency, optional `rssiSnr` (RSSI, SNR, hop count), and host metadata. |
+| `{ type: 'SiPunches' }` | `SiPunchLog[]` | Batch of SI punches with latency, optional `signalInfo` (`LoraSignalInfo`: `signalStrength`, RSSI, SNR, hop count), and host metadata. |
 | `{ type: 'SiPunch' }` | `SiPunch` | Individual punch event (card number, code, time, mode). |
 | `{ type: 'CellularLog' }` | `CellularLogPayload` | Cellular modem updates and disconnects (`signalStrength` `0`–`4` bars, optional `signalInfo` with `signalStrength`, `networkType`, RSRP & SNR, and optional battery %). |
-| `{ type: 'MeshtasticLog' }` | `MeshtasticLogPayload` | Meshtastic radio packets and timeouts (sender MAC address, `signalStrength` `0`–`4` bars, optional `rssiSnr`, gateway ID & channel, message text). |
-| `{ type: 'NodeInfos' }` | `NodeInfo[]` | Periodic status report of nodes (`signalStrength` 0–4 bars, optional `signalInfo` discriminated by `kind`: `'Cellular'` or `'Meshtastic'`, battery %, CPU temperature, punch codes). |
+| `{ type: 'MeshtasticLog' }` | `MeshtasticLogPayload` | Meshtastic radio packets and timeouts (sender MAC address, `signalStrength` `0`–`4` bars, optional `signalInfo` (`LoraSignalInfo`), gateway ID & channel, message text). |
+| `{ type: 'NodeInfos' }` | `NodeInfo[]` | Periodic status report of nodes (`signalStrength` 0–4 bars, optional `signalInfo` discriminated by `kind`: `'Cellular'` or `'Lora'`, battery %, CPU temperature, punch codes). |
 
 You can also look up a single node's latest state synchronously at any time via `client.getNodeInfo(macAddress)` (e.g. `client.getNodeInfo(event.payload.macAddress)` or `client.getNodeInfo(punchLog.hostInfo.macAddress)`) without waiting for the next `NodeInfos` event. It returns `null` until at least one message from that node has been received (even if configured in `dns`).
 
 ### Signal Strength (`SignalStrength`)
 
-`signalStrength` on `NodeInfo`, `CellSignalInfo`, `CellularLogPayload`, and `MeshtasticLogPayload` is a numeric `SignalStrength` enum (`0`–`4`, matching the number of lit signal bars):
+`signalStrength` on `NodeInfo`, `CellSignalInfo`, `LoraSignalInfo`, `CellularLogPayload`, and `MeshtasticLogPayload` is a numeric `SignalStrength` enum (`0`–`4`, matching the number of lit signal bars):
 
 - `SignalStrength.Disconnected` (`0`)
 - `SignalStrength.Weak` (`1`)
