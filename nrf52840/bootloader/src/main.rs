@@ -31,6 +31,10 @@ pub static BOOTLOADER_START: u32 = 0x000F_4000;
 
 const WDT_TIMEOUT_SECS: u32 = 15;
 const WDT_PET_INTERVAL: Duration = Duration::from_secs(WDT_TIMEOUT_SECS as u64 / 3);
+const DBL_RESET_MAGIC: u8 = 0x57;
+/// Loop iterations for a ~500 ms double-click window at the default 64 MHz HFINT clock
+/// (`cortex_m::asm::delay` takes ~3 cycles per iteration on Cortex-M4).
+const DBL_RESET_DELAY_ITERS: u32 = (64_000 * 500) / 3;
 
 fn wdt_config() -> wdt::Config {
     let mut config = wdt::Config::default();
@@ -38,6 +42,33 @@ fn wdt_config() -> wdt::Config {
     config.action_during_sleep = wdt::SleepConfig::Run;
     config.action_during_debug_halt = wdt::HaltConfig::Pause;
     config
+}
+
+/// Detects a quick double-tap on the hardware reset button via `POWER.RESETREAS` and
+/// `POWER.GPREGRET`.
+fn check_double_reset(already_entering_dfu: bool) -> bool {
+    let power = nrf_pac::POWER;
+    let resetreas = power.resetreas().read();
+    // Clear latched reset reason bits (write-1-to-clear) so a prior pin reset does not
+    // masquerade as a pin reset after a later soft or watchdog reset. Note that this means
+    // the application will read `RESETREAS == 0` after boot.
+    power.resetreas().write_value(resetreas);
+
+    let gpregret = power.gpregret().read().gpregret();
+    power.gpregret().write(|w| w.set_gpregret(0));
+
+    if already_entering_dfu || !resetreas.resetpin() {
+        return false;
+    }
+
+    if gpregret == DBL_RESET_MAGIC {
+        return true;
+    }
+
+    power.gpregret().write(|w| w.set_gpregret(DBL_RESET_MAGIC));
+    cortex_m::asm::delay(DBL_RESET_DELAY_ITERS);
+    power.gpregret().write(|w| w.set_gpregret(0));
+    false
 }
 
 bind_interrupts!(struct Irqs {
@@ -74,9 +105,14 @@ fn main() -> ! {
     let active_start = active_start_ptr as u32;
     let active_present = unsafe { active_start_ptr.read_volatile() != 0xFFFF_FFFF };
 
-    // TODO: Detect double-click on hardware reset button (via POWER.GPREGRET) to manually force DFU mode.
-    if state == State::DfuDetach || !active_present {
-        info!("Entering USB DFU bootloader mode (state: {})", state);
+    let enter_dfu = state == State::DfuDetach || !active_present;
+    let double_reset = check_double_reset(enter_dfu);
+
+    if enter_dfu || double_reset {
+        info!(
+            "Entering USB DFU bootloader mode (state: {}, double_reset: {})",
+            state, double_reset
+        );
 
         let mut config = NrfConfig::default();
         config.hfclk_source = HfclkSource::ExternalXtal;

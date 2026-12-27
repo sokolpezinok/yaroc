@@ -3440,6 +3440,7 @@ dependencies = [
  "embassy-time",
  "embassy-usb",
  "embassy-usb-dfu",
+ "nrf-pac",
  "panic-probe",
  "static_cell",
 ]

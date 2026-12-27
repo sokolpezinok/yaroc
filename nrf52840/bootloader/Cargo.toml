@@ -19,5 +19,6 @@ embassy-sync = { workspace = true, features = ["defmt"] }
 embassy-time = { workspace = true, features = ["defmt", "defmt-timestamp-uptime"] }
 embassy-usb = { workspace = true, features = ["defmt"] }
 embassy-usb-dfu = { workspace = true, features = ["defmt", "dfu", "cortex-m"] }
+nrf-pac = { version = "0.4", features = ["nrf52840"] }
 panic-probe = { version = "1.0", features = ["print-defmt"] }
 static_cell = { workspace = true }
