@@ -1,6 +1,6 @@
-//! Domain log decoding and formatting for MiniCallHome CSV export and modem AT response logs.
+//! Domain log decoding and formatting for MiniCallHome CSV export, punch CSV export, and modem AT response logs.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::io::Write;
 
 use chrono::Local;
@@ -9,6 +9,7 @@ use log::{error, info, warn};
 use postcard::from_bytes;
 use yaroc_common::at::response::LoggedAtResponse;
 use yaroc_common::proto::MiniCallHome as MiniCallHomeProto;
+use yaroc_common::punch::LoggedPunch;
 use yaroc_common::status::MiniCallHome;
 use yaroc_common::usb::UsbResponse;
 
@@ -105,6 +106,73 @@ where
                         error!("Failed to convert MiniCallHomeProto to MiniCallHome: {e}");
                     }
                 }
+            }
+            r => warn!("Unexpected response: {r:?}"),
+        }
+    }
+    writer.flush().map_err(|e| format!("Failed to flush CSV writer: {e}"))?;
+    Ok(())
+}
+
+/// A single formatted CSV record derived from a [`LoggedPunch`] entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PunchCsvRow {
+    pub card: u32,
+    pub code: u16,
+    pub punch_time: String,
+    pub received_time: String,
+    pub mode: u8,
+    pub raw: String,
+}
+
+impl PunchCsvRow {
+    /// CSV header line matching the columns produced by [`PunchCsvRow`]'s [`fmt::Display`] implementation.
+    pub const HEADER: &'static str = "card,code,punch_time,received_time,mode,raw";
+
+    /// Converts a [`LoggedPunch`] entry into a formatted [`PunchCsvRow`],
+    /// converting timestamps to the local timezone in RFC 3339 format.
+    pub fn from_logged_punch(logged: &LoggedPunch) -> Self {
+        let punch = logged.to_si_punch();
+        let mut raw = String::with_capacity(logged.raw.len() * 2);
+        for byte in logged.raw {
+            let _ = write!(&mut raw, "{byte:02x}");
+        }
+
+        Self {
+            card: punch.card,
+            code: punch.code,
+            punch_time: punch.time.with_timezone(&Local).to_rfc3339(),
+            received_time: logged.timestamp.with_timezone(&Local).to_rfc3339(),
+            mode: punch.mode,
+            raw,
+        }
+    }
+}
+
+impl fmt::Display for PunchCsvRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{},{},{},{},{},{}",
+            self.card, self.code, self.punch_time, self.received_time, self.mode, self.raw,
+        )
+    }
+}
+
+/// Decodes streamed [`UsbResponse::PunchLog`] frames and writes them as CSV to `writer`.
+pub fn write_punch_logs_to_csv<I, W>(responses: I, writer: &mut W) -> Result<(), String>
+where
+    I: IntoIterator<Item = Result<UsbResponse, String>>,
+    W: Write,
+{
+    writeln!(writer, "{}", PunchCsvRow::HEADER)
+        .map_err(|e| format!("Failed to write CSV header: {e}"))?;
+
+    for item in responses {
+        match item? {
+            UsbResponse::PunchLog(logged) => {
+                let row = PunchCsvRow::from_logged_punch(&logged);
+                writeln!(writer, "{row}").map_err(|e| format!("Failed to write CSV row: {e}"))?;
             }
             r => warn!("Unexpected response: {r:?}"),
         }
@@ -305,5 +373,56 @@ mod tests {
         ];
 
         dump_logged_at_response_logs(responses);
+    }
+
+    #[test]
+    fn test_punch_csv_row_formatting() {
+        use yaroc_common::punch::{LoggedPunch, SiPunch};
+
+        let punch_time =
+            DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
+        let received_time = DateTime::parse_from_rfc3339("2023-11-23T10:00:05.000+01:00").unwrap();
+        let punch = SiPunch::new_send_last_record(1715004, 47, punch_time, 2);
+        let logged = LoggedPunch::new(received_time, punch.raw);
+
+        let row = PunchCsvRow::from_logged_punch(&logged);
+        let expected_punch_time = punch_time.with_timezone(&Local).to_rfc3339();
+        let expected_received_time = received_time.with_timezone(&Local).to_rfc3339();
+        let expected_raw = "ff02d30d802f001a2b3c088ca3cb020001ef2003";
+
+        assert_eq!(
+            row.to_string(),
+            format!("1715004,47,{expected_punch_time},{expected_received_time},2,{expected_raw}")
+        );
+    }
+
+    #[test]
+    fn test_write_punch_logs_to_csv() {
+        use yaroc_common::punch::{LoggedPunch, SiPunch};
+
+        let punch_time =
+            DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
+        let received_time = DateTime::parse_from_rfc3339("2023-11-23T10:00:05.000+01:00").unwrap();
+        let punch = SiPunch::new_send_last_record(1715004, 47, punch_time, 2);
+        let logged = LoggedPunch::new(received_time, punch.raw);
+
+        let responses = vec![Ok(UsbResponse::PunchLog(logged)), Ok(UsbResponse::Ok)];
+        let mut csv_buf = Vec::new();
+        write_punch_logs_to_csv(responses, &mut csv_buf).unwrap();
+
+        let csv_str = String::from_utf8(csv_buf).unwrap();
+        let lines: Vec<&str> = csv_str.trim().lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0], PunchCsvRow::HEADER);
+        assert!(lines[1].starts_with("1715004,47,"));
+        assert!(lines[1].ends_with(",2,ff02d30d802f001a2b3c088ca3cb020001ef2003"));
+    }
+
+    #[test]
+    fn test_write_punch_logs_to_csv_propagates_stream_error() {
+        let responses = vec![Err("usb read timeout".to_string())];
+        let mut csv_buf = Vec::new();
+        let err = write_punch_logs_to_csv(responses, &mut csv_buf).unwrap_err();
+        assert!(err.contains("usb read timeout"));
     }
 }
