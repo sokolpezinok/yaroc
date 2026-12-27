@@ -141,6 +141,11 @@ impl<S: Read + Write + SetTimeout> UsbDeviceClient<S> {
     pub fn stream_modem_logs(&mut self) -> Result<&mut PostcardReader<S>, String> {
         self.send_command_responses(&UsbCommand::GetLoggedAtResponseLogs)
     }
+
+    /// Requests stored punch logs and returns a streaming reader over the responses.
+    pub fn stream_punch_logs(&mut self) -> Result<&mut PostcardReader<S>, String> {
+        self.send_command_responses(&UsbCommand::GetPunchLogs)
+    }
 }
 
 #[cfg(test)]
@@ -423,6 +428,30 @@ mod tests {
         assert!(matches!(
             decode_written_commands(&client.reader.get_ref().written).as_slice(),
             [UsbCommand::GetLoggedAtResponseLogs]
+        ));
+    }
+
+    #[test]
+    fn test_stream_punch_logs() {
+        use chrono::DateTime;
+        use yaroc_common::punch::{LoggedPunch, SiPunch};
+
+        let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
+        let punch = SiPunch::new_send_last_record(1715004, 47, time, 2);
+        let logged = LoggedPunch::new(time, punch.raw);
+        let resp = UsbResponse::PunchLog(logged);
+        let stream = MockSerialStream::new(encode_responses(&[
+            UsbResponse::PunchLog(logged),
+            UsbResponse::Ok,
+        ]));
+        let mut client = UsbDeviceClient::new(stream);
+
+        let logs: Vec<_> =
+            client.stream_punch_logs().unwrap().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(logs, vec![resp]);
+        assert!(matches!(
+            decode_written_commands(&client.reader.get_ref().written).as_slice(),
+            [UsbCommand::GetPunchLogs]
         ));
     }
 }
