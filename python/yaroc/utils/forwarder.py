@@ -17,7 +17,6 @@ from ..rs import (
     MeshtasticLog,
     MeshtasticPunches,
     MessageHandler,
-    NodeInfo,
     SiPunch,
     SiPunchLog,
 )
@@ -42,6 +41,7 @@ class Forwarder:
         self._codes: set[int] = set()
         self._tasks: set[asyncio.Task] = set()
         self._mch_interval = mch_interval
+        self._draw_needed = asyncio.Event()
 
     @property
     def codes(self) -> set[int]:
@@ -130,8 +130,19 @@ class Forwarder:
                 await self.client_group.send_status(status, self.host_info.mac_address)
                 await asyncio.sleep(max(0.0, self._mch_interval - (time.time() - time_start)))
 
-    async def _draw_table(self, node_infos: list[NodeInfo]):
-        self.executor.submit(self.drawer.draw_status, node_infos)
+    async def _draw_status_loop(self, interval: float = 60.0):
+        loop = asyncio.get_running_loop()
+        while True:
+            try:
+                await asyncio.wait_for(self._draw_needed.wait(), timeout=interval)
+                self._draw_needed.clear()
+            except TimeoutError:
+                pass
+            try:
+                node_infos = self.handler.node_infos()
+                await loop.run_in_executor(self.executor, self.drawer.draw_status, node_infos)
+            except Exception as e:
+                logging.error(f"Error while drawing status table: {e}")
 
     def handle_event(self, ev: Event) -> asyncio.Task | None:
         match ev:
@@ -147,8 +158,9 @@ class Forwarder:
                 return asyncio.create_task(self._handle_meshtastic_log(log))
             case Event.DeviceEvnt(added, device):
                 return asyncio.create_task(self._handle_device_event(added, device))
-            case Event.NodeInfos(node_infos):
-                return asyncio.create_task(self._draw_table(node_infos))
+            case Event.NodeInfos(_):
+                self._draw_needed.set()
+                return None
         return None
 
     async def handle_messages(self):
@@ -188,6 +200,7 @@ class Forwarder:
             asyncio.create_task(self.client_group.loop()),
             asyncio.create_task(self.handle_messages()),
             asyncio.create_task(self.periodic_mini_call_home()),
+            asyncio.create_task(self._draw_status_loop()),
         ]
 
         try:

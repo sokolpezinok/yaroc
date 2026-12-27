@@ -138,6 +138,7 @@ impl From<MqttConfig> for MqttConfigRs {
 #[pyclass(module = "yaroc.rs", frozen)]
 pub struct MessageHandler {
     inner: Arc<Mutex<MessageHandlerRs>>,
+    cached_node_infos: Arc<std::sync::Mutex<Vec<NodeInfo>>>,
 }
 
 #[pymethods]
@@ -145,6 +146,7 @@ impl MessageHandler {
     /// Waits for the next event from the message handler.
     pub async fn next_event(&self) -> PyResult<Event> {
         let inner = self.inner.clone();
+        let cached_node_infos = self.cached_node_infos.clone();
         crate::python::run_on_tokio(async move {
             let mut handler = inner.lock().await;
             loop {
@@ -152,12 +154,33 @@ impl MessageHandler {
                     .next_event()
                     .await
                     .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
-                if let Some(event) = Event::from_rs(message) {
+                let event = Event::from_rs(message);
+                match &event {
+                    Some(Event::NodeInfos(node_infos)) => {
+                        if let Ok(mut guard) = cached_node_infos.lock() {
+                            *guard = node_infos.clone();
+                        }
+                    }
+                    Some(Event::SiPunch(_) | Event::DeviceEvnt { .. }) => {}
+                    _ => {
+                        let snapshot: Vec<NodeInfo> =
+                            handler.node_infos().into_iter().map(From::from).collect();
+                        if let Ok(mut guard) = cached_node_infos.lock() {
+                            *guard = snapshot;
+                        }
+                    }
+                }
+                if let Some(event) = event {
                     return Ok(event);
                 }
             }
         })
         .await
+    }
+
+    /// Returns the latest cached `NodeInfo` list for all tracked nodes without blocking `next_event`.
+    pub fn node_infos(&self) -> Vec<NodeInfo> {
+        self.cached_node_infos.lock().map(|guard| guard.clone()).unwrap_or_default()
     }
 }
 
@@ -166,7 +189,6 @@ impl MessageHandler {
 pub struct MessageHandlerBuilder {
     dns: Vec<(String, MacAddress)>,
     mqtt_configs: Vec<MqttConfig>,
-    node_info_interval: Duration,
     meshtastic_timeout: Duration,
     enable_meshtastic: bool,
     enable_sportident: bool,
@@ -183,7 +205,6 @@ impl MessageHandlerBuilder {
         Self {
             dns: Vec::new(),
             mqtt_configs: Vec::new(),
-            node_info_interval: Duration::from_secs(60),
             meshtastic_timeout: Duration::from_secs(600),
             enable_meshtastic: false,
             enable_sportident: false,
@@ -217,14 +238,6 @@ impl MessageHandlerBuilder {
         mqtt_configs: Vec<MqttConfig>,
     ) -> PyRefMut<'_, Self> {
         self_.mqtt_configs = mqtt_configs;
-        self_
-    }
-
-    pub fn with_node_info_interval(
-        mut self_: PyRefMut<'_, Self>,
-        interval: Duration,
-    ) -> PyRefMut<'_, Self> {
-        self_.node_info_interval = interval;
         self_
     }
 
@@ -302,7 +315,6 @@ impl MessageHandlerBuilder {
             .with_mqtt_configs(
                 self.mqtt_configs.iter().map(|config| config.clone().into()).collect(),
             )
-            .with_node_infos_interval(self.node_info_interval)
             .with_meshtastic_timeout(self.meshtastic_timeout)
             .with_usb_serial_config(usb_serial_config);
 
@@ -320,7 +332,13 @@ impl MessageHandlerBuilder {
         }
 
         let message_handler_rs = crate::python::get_tokio_rt().block_on(builder.into_future());
+        let initial_node_infos =
+            message_handler_rs.node_infos().into_iter().map(From::from).collect();
         let inner = Arc::new(Mutex::new(message_handler_rs));
-        MessageHandler { inner }
+        let cached_node_infos = Arc::new(std::sync::Mutex::new(initial_node_infos));
+        MessageHandler {
+            inner,
+            cached_node_infos,
+        }
     }
 }
