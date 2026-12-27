@@ -226,6 +226,9 @@ yaroc -p /dev/ttyACM0 dump-logs mch --gpx track.gpx
 
 # Dump modem (AT command) logs
 yaroc -p /dev/ttyACM0 dump-logs modem
+
+# Dump punch logs as CSV
+yaroc -p /dev/ttyACM0 dump-logs punches
 ```
 
 #### 3. Erase internal flash (`erase-flash` or `erase`)
