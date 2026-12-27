@@ -16,7 +16,6 @@ type Result<T> = yaroc_common::Result<T>;
 /// The crate version injected at compile time from Cargo.toml.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-use cortex_m_semihosting::debug;
 use defmt_rtt as _;
 use panic_probe as _;
 
@@ -25,22 +24,12 @@ fn panic() -> ! {
     cortex_m::asm::udf()
 }
 
-/// Terminates the application and makes a semihosting-capable debug tool exit
-/// with status code 0.
-pub fn exit() -> ! {
-    loop {
-        debug::exit(debug::EXIT_SUCCESS);
-    }
-}
-
 /// Hardfault handler.
 ///
-/// Terminates the application and makes a semihosting-capable debug tool exit
-/// with an error. This seems better than the default, which is to spin in a
-/// loop.
+/// Resets the MCU so the bootloader can recover or roll back a faulty image.
+/// When a debug probe is attached, `probe-rs` catches `udf()` via vector catch
+/// before entering `HardFault`.
 #[cortex_m_rt::exception]
 unsafe fn HardFault(_frame: &cortex_m_rt::ExceptionFrame) -> ! {
-    loop {
-        debug::exit(debug::EXIT_FAILURE);
-    }
+    cortex_m::peripheral::SCB::sys_reset();
 }
