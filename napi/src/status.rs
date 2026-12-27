@@ -42,6 +42,14 @@ impl Serialize for SignalStrength {
     }
 }
 
+/// Cellular radio access technology reported by a node:
+/// - `NbIotEcl0`: NB-IoT, Enhanced Coverage Level 0 (normal coverage)
+/// - `NbIotEcl1`: NB-IoT, Enhanced Coverage Level 1 (extended coverage)
+/// - `NbIotEcl2`: NB-IoT, Enhanced Coverage Level 2 (extreme coverage)
+/// - `LteM`: LTE-M (Cat-M1)
+/// - `Umts`: 3G UMTS
+/// - `Lte`: 4G LTE
+/// - `Nr5g`: 5G NR
 #[napi(string_enum)]
 #[derive(Clone, Copy, Serialize, Debug, PartialEq, Eq)]
 pub enum NetworkType {

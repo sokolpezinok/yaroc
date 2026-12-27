@@ -28,6 +28,13 @@ pub struct MqttClient {
 
 #[napi]
 impl MqttClient {
+    /// Creates a new `MqttClient`.
+    ///
+    /// @param dns - DNS entries mapping node names to MAC addresses.
+    /// @param mqttConfigs - MQTT broker configurations to subscribe to.
+    /// @param timezone - Optional IANA timezone or fixed offset (e.g. `"Europe/Bratislava"` or `"+02:00"`).
+    /// @param cellularTimeoutSecs - Cellular node timeout in seconds. Defaults to `120`.
+    /// @param meshtasticTimeoutSecs - Meshtastic node timeout in seconds. Defaults to `600`.
     #[napi(constructor)]
     pub fn new(
         dns: Vec<DnsEntry>,
@@ -111,6 +118,9 @@ impl MqttClient {
         Ok(())
     }
 
+    /// Returns the latest cached `NodeInfo` for the given MAC address, or `null` if unknown or invalid.
+    ///
+    /// @param macAddress - Node MAC address string.
     #[napi]
     pub fn get_node_info(&self, mac_address: String) -> Option<NodeInfo> {
         self.node_cache.get(&mac_address)
