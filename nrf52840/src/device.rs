@@ -1,4 +1,5 @@
 use defmt::error;
+use embassy_executor::Spawner;
 use embassy_nrf::config::Config as NrfConfig;
 use embassy_nrf::gpio::{AnyPin, Input, Level, Output, OutputDrive, Pull};
 use embassy_nrf::interrupt::{Interrupt, InterruptExt, Priority};
@@ -7,9 +8,10 @@ use embassy_nrf::saadc::{ChannelConfig, Config as SaadcConfig, Saadc, Time};
 use embassy_nrf::uarte::{self, UarteRxWithIdle, UarteTx};
 use embassy_nrf::usb::vbus_detect::SoftwareVbusDetect;
 use embassy_nrf::usb::{self, Driver};
-use embassy_nrf::{bind_interrupts, saadc, temp};
+use embassy_nrf::{bind_interrupts, saadc, temp, wdt};
 use embassy_sync::lazy_lock::LazyLock;
 use embassy_sync::mutex::Mutex;
+use embassy_time::{Duration, Timer};
 use heapless::String;
 use static_cell::StaticCell;
 
@@ -55,10 +57,35 @@ pub struct Device {
     pub flash: NrfFlash<'static>,
     /// The bootloader state partition.
     pub bootloader_state: BootloaderState<'static>,
+    /// The hardware watchdog.
+    pub watchdog: Watchdog,
     /// The USB device
     pub usb: Usb,
     /// Device config.
     pub device_config: DeviceConfig,
+}
+
+const WDT_TIMEOUT_SECS: u32 = 15;
+
+/// Hardware watchdog wrapper that spawns a periodic petting task.
+pub struct Watchdog {
+    handle: wdt::WatchdogHandle,
+    pet_interval: Duration,
+}
+
+impl Watchdog {
+    /// Spawns the background task that periodically pets the hardware watchdog.
+    pub fn spawn(self, spawner: Spawner) {
+        spawner.spawn(watchdog_task(self.handle, self.pet_interval).expect("Failed to spawn task"));
+    }
+}
+
+#[embassy_executor::task]
+async fn watchdog_task(mut wdt: wdt::WatchdogHandle, interval: Duration) -> ! {
+    loop {
+        wdt.pet();
+        Timer::after(interval).await;
+    }
 }
 
 /// The mechanism for detecting VBUS (USB power) presence.
@@ -72,6 +99,34 @@ impl Device {
         let mut config = NrfConfig::default();
         config.time_interrupt_priority = Priority::P2;
         let p = embassy_nrf::init(config);
+
+        let wdt_config = if let Some(existing) = wdt::Config::try_new(&p.WDT) {
+            existing
+        } else {
+            let mut wdt_config = wdt::Config::default();
+            wdt_config.timeout_ticks = 32_768 * WDT_TIMEOUT_SECS;
+            wdt_config.action_during_sleep = wdt::SleepConfig::Run;
+            wdt_config.action_during_debug_halt = wdt::HaltConfig::Pause;
+            wdt_config
+        };
+        let wdt_pet_interval = Duration::from_ticks(
+            (u64::from(wdt_config.timeout_ticks) * embassy_time::TICK_HZ / 32_768 / 3).max(1),
+        );
+        let (_wdt, [wdt_handle]) = match wdt::Watchdog::try_new(p.WDT, wdt_config) {
+            Ok(wdt) => wdt,
+            Err(_) => {
+                error!(
+                    "Watchdog already active with incompatible handle count, waiting for reset..."
+                );
+                loop {
+                    cortex_m::asm::nop();
+                }
+            }
+        };
+        let watchdog = Watchdog {
+            handle: wdt_handle,
+            pet_interval: wdt_pet_interval,
+        };
 
         let ble = Ble::new();
         let flash_mutex = FLASH_MUTEX.init(Mutex::new(ble.flash()));
@@ -132,6 +187,7 @@ impl Device {
             ble,
             flash,
             bootloader_state,
+            watchdog,
             usb,
             device_config,
         }

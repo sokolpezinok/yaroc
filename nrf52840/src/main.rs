@@ -69,12 +69,14 @@ async fn main(spawner: Spawner) {
         saadc,
         mut flash,
         mut bootloader_state,
+        watchdog,
         device_config,
     } = device;
     blue_led.set_high();
     green_led.set_high();
 
     ble.spawn(spawner);
+    watchdog.spawn(spawner);
 
     if let Err(err) = bootloader_state.mark_booted().await {
         error!("Failed to mark firmware as booted: {:?}", err);
