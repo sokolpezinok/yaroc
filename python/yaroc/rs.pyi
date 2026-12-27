@@ -117,9 +117,20 @@ class Event(object):
         __match_args__ = ("punches",)
         punches: MeshtasticPunches
 
-    class NodeInfos(Event):
-        __match_args__ = ("node_infos",)
-        node_infos: List[NodeInfo]
+    class NodeConnected(Event):
+        __match_args__ = ("mac_address", "name")
+        mac_address: str
+        name: str
+
+    class NodeDisconnected(Event):
+        __match_args__ = ("mac_address", "name")
+        mac_address: str
+        name: str
+
+    class NodeTimedOut(Event):
+        __match_args__ = ("mac_address", "name")
+        mac_address: str
+        name: str
 
     class DeviceEvnt(Event):
         __match_args__ = ("added", "device")

@@ -52,13 +52,15 @@ pub enum Event {
     MeshtasticPunches(MeshtasticPunches),
     SiPunch(SiPunch),
     MeshtasticLog(MeshtasticLog),
-    NodeInfos(Vec<NodeInfo>),
+    NodeConnected { mac_address: String, name: String },
+    NodeDisconnected { mac_address: String, name: String },
+    NodeTimedOut { mac_address: String, name: String },
     DeviceEvnt { added: bool, device: String },
 }
 
 impl Event {
-    fn from_rs(message: EventRs) -> Option<Self> {
-        Some(match message {
+    fn from_rs(message: EventRs) -> Self {
+        match message {
             EventRs::CellularLog(cellular_log) => Event::CellularLog(cellular_log.into()),
             EventRs::SiPunches(si_punch_logs) => {
                 Event::SiPunchLogs(si_punch_logs.into_iter().map(SiPunchLog::from).collect())
@@ -73,12 +75,20 @@ impl Event {
             EventRs::MeshtasticLog(meshtastic_log, service_envelope) => {
                 Event::MeshtasticLog(MeshtasticLog::new(meshtastic_log, service_envelope))
             }
-            EventRs::NodeInfos(node_infos) => {
-                Event::NodeInfos(node_infos.into_iter().map(From::from).collect())
-            }
-            EventRs::NodeTimedOut { .. } => return None,
+            EventRs::NodeConnected { mac_address, name } => Event::NodeConnected {
+                mac_address: mac_address.to_string(),
+                name,
+            },
+            EventRs::NodeDisconnected { mac_address, name } => Event::NodeDisconnected {
+                mac_address: mac_address.to_string(),
+                name,
+            },
+            EventRs::NodeTimedOut { mac_address, name } => Event::NodeTimedOut {
+                mac_address: mac_address.to_string(),
+                name,
+            },
             EventRs::DeviceEvent { added, device } => Event::DeviceEvnt { added, device },
-        })
+        }
     }
 }
 
@@ -149,31 +159,25 @@ impl MessageHandler {
         let cached_node_infos = self.cached_node_infos.clone();
         crate::python::run_on_tokio(async move {
             let mut handler = inner.lock().await;
-            loop {
-                let message = handler
-                    .next_event()
-                    .await
-                    .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
-                let event = Event::from_rs(message);
-                match &event {
-                    Some(Event::NodeInfos(node_infos)) => {
-                        if let Ok(mut guard) = cached_node_infos.lock() {
-                            *guard = node_infos.clone();
-                        }
-                    }
-                    Some(Event::SiPunch(_) | Event::DeviceEvnt { .. }) => {}
-                    _ => {
-                        let snapshot: Vec<NodeInfo> =
-                            handler.node_infos().into_iter().map(From::from).collect();
-                        if let Ok(mut guard) = cached_node_infos.lock() {
-                            *guard = snapshot;
-                        }
-                    }
-                }
-                if let Some(event) = event {
-                    return Ok(event);
+            let message = handler
+                .next_event()
+                .await
+                .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+            let event = Event::from_rs(message);
+            if !matches!(
+                event,
+                Event::SiPunch(_)
+                    | Event::DeviceEvnt { .. }
+                    | Event::NodeConnected { .. }
+                    | Event::NodeDisconnected { .. }
+            ) {
+                let snapshot: Vec<NodeInfo> =
+                    handler.node_infos().into_iter().map(From::from).collect();
+                if let Ok(mut guard) = cached_node_infos.lock() {
+                    *guard = snapshot;
                 }
             }
+            Ok(event)
         })
         .await
     }

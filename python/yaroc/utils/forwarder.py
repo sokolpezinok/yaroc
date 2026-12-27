@@ -158,7 +158,7 @@ class Forwarder:
                 return asyncio.create_task(self._handle_meshtastic_log(log))
             case Event.DeviceEvnt(added, device):
                 return asyncio.create_task(self._handle_device_event(added, device))
-            case Event.NodeInfos(_):
+            case Event.NodeConnected() | Event.NodeDisconnected() | Event.NodeTimedOut():
                 self._draw_needed.set()
                 return None
         return None
