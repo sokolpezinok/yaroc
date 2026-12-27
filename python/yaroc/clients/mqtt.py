@@ -1,6 +1,6 @@
 import logging
 import math
-from asyncio import Lock, get_running_loop, sleep
+from asyncio import Handle, Lock, get_running_loop, sleep
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Dict
@@ -36,6 +36,100 @@ class Topics:
         )
 
 
+class _SafeAioMqttClient(AioMqttClient):
+    """AioMqttClient subclass that prevents leaked selector reader/writer registrations.
+
+    In aiomqtt 2.5.x, `_on_socket_register_write` schedules `loop.add_writer` via
+    `call_soon_threadsafe`, while `_on_socket_unregister_write` calls `loop.remove_writer`
+    synchronously and `_on_socket_close` never calls `loop.remove_writer`. If a write is
+    unregistered or the socket is closed before the queued `add_writer` callback runs, a
+    closed fd ends up in the selector's writer set (causing `WinError 10038` on Windows and
+    `ENOENT` on fd reuse on Linux).
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._pending_reader_handles: Dict[int, Handle] = {}
+        self._pending_writer_handles: Dict[int, Handle] = {}
+        super().__init__(*args, **kwargs)
+
+    def _on_socket_open(self, client: Any, userdata: Any, sock: Any) -> None:
+        fileno = sock.fileno()
+        if fileno < 0:
+            return
+
+        def callback() -> None:
+            try:
+                while True:
+                    client.loop_read()
+                    if hasattr(client._sock, "pending") and client._sock.pending() > 0:
+                        continue
+                    break
+            except Exception as exc:
+                if not self._disconnected.done():
+                    self._disconnected.set_exception(exc)
+
+        def create_misc_task() -> None:
+            if sock.fileno() == fileno:
+                self._misc_task = self._loop.create_task(self._misc_loop())
+
+        handle: Handle | None = None
+
+        def add_reader() -> None:
+            if handle is not None and self._pending_reader_handles.get(fileno) is handle:
+                del self._pending_reader_handles[fileno]
+            if sock.fileno() == fileno:
+                self._loop.add_reader(fileno, callback)
+
+        handle = self._loop.call_soon_threadsafe(add_reader)
+        self._pending_reader_handles[fileno] = handle
+        self._loop.call_soon_threadsafe(create_misc_task)
+
+    def _on_socket_close(self, client: Any, userdata: Any, sock: Any) -> None:
+        fileno = sock.fileno()
+        writer_handle = self._pending_writer_handles.pop(fileno, None)
+        if writer_handle is not None:
+            writer_handle.cancel()
+        reader_handle = self._pending_reader_handles.pop(fileno, None)
+        if reader_handle is not None:
+            reader_handle.cancel()
+        if fileno > -1:
+            self._loop.remove_writer(fileno)
+            self._loop.remove_reader(fileno)
+        if self._misc_task is not None and not self._misc_task.done():
+            self._loop.call_soon_threadsafe(self._misc_task.cancel)
+
+    def _on_socket_register_write(self, client: Any, userdata: Any, sock: Any) -> None:
+        fileno = sock.fileno()
+        if fileno < 0:
+            return
+
+        def callback() -> None:
+            try:
+                client.loop_write()
+            except Exception as exc:
+                if not self._disconnected.done():
+                    self._disconnected.set_exception(exc)
+
+        handle: Handle | None = None
+
+        def add_writer() -> None:
+            if handle is not None and self._pending_writer_handles.get(fileno) is handle:
+                del self._pending_writer_handles[fileno]
+            if sock.fileno() == fileno:
+                self._loop.add_writer(fileno, callback)
+
+        handle = self._loop.call_soon_threadsafe(add_writer)
+        self._pending_writer_handles[fileno] = handle
+
+    def _on_socket_unregister_write(self, client: Any, userdata: Any, sock: Any) -> None:
+        fileno = sock.fileno()
+        handle = self._pending_writer_handles.pop(fileno, None)
+        if handle is not None:
+            handle.cancel()
+        if fileno > -1:
+            self._loop.remove_writer(fileno)
+
+
 class MqttClient(Client):
     """Class for a simple MQTT reporting"""
 
@@ -53,7 +147,7 @@ class MqttClient(Client):
         topics = self.get_topics(mac_addr)
         will = Will(topic=topics.status, payload=status.SerializeToString(), qos=1)
 
-        self.client = AioMqttClient(
+        self.client = _SafeAioMqttClient(
             self.broker_url,
             self.broker_port,
             timeout=20,

@@ -206,9 +206,6 @@ class TestMqttClient(unittest.TestCase):
                 with self.assertRaises(asyncio.CancelledError):
                     await loop_task
 
-    @unittest.skip(
-        "aiomqtt 2.5.x leaks a writer registration after QoS 1 retransmit, breaking subsequent reconnects (WinError 10038 on Windows, ENOENT on fd reuse on Linux)"
-    )
     @_run_with_broker
     async def test_reconnects_and_retransmits_after_stalled_connection(self):
         client = MqttClient(
