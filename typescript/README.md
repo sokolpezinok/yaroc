@@ -81,15 +81,15 @@ async function main() {
       case 'MeshtasticLog':
         console.log(`[Meshtastic] (${event.payload.channel}) ${event.payload.text}`);
         break;
-      case 'CellularLog':
+      case 'CellularLog': {
         console.log(`[Cellular] ${event.payload.text}`);
-        break;
-      case 'NodeInfos':
-        for (const node of event.payload) {
+        const node = client.getNodeInfo(event.payload.macAddress);
+        if (node) {
           const temp = node.cpuTemperature !== undefined ? ` ${node.cpuTemperature}°C` : '';
           console.log(`[Node] ${node.name}: ${node.signalInfo.kind} (${node.signalInfo.info.kind})${temp}`);
         }
         break;
+      }
     }
   });
 
@@ -113,9 +113,8 @@ The callback passed to `client.start()` receives a `YarocEvent` union:
 | `{ type: 'SiPunches' }` | `SiPunchLog[]` | Batch of SI punches with latency, optional `signalInfo` (`LoraSignalInfo`: `signalStrength`, RSSI, SNR, hop count), and host metadata. |
 | `{ type: 'CellularLog' }` | `CellularLogPayload` | Cellular modem updates and disconnects (optional `signalInfo` of type `CellularSignalInfo`: `'Cell'` or `'Disconnected'`, and optional battery %). |
 | `{ type: 'MeshtasticLog' }` | `MeshtasticLogPayload` | Meshtastic radio packets and timeouts (sender MAC address, `signalInfo` of type `MeshtasticSignalInfo`: `'Lora'`, `'OverWire'`, or `'Disconnected'`, optional gateway ID & channel, message text). |
-| `{ type: 'NodeInfos' }` | `NodeInfo[]` | Status snapshot of tracked nodes emitted on state changes such as node join, reconnect, disconnect, or timeout (`signalInfo` of type `SignalInfo`: `'Cellular'` wrapping `CellularSignalInfo` or `'Meshtastic'` wrapping `MeshtasticSignalInfo`, battery %, CPU temperature, punch codes). |
 
-You can also poll node state synchronously at any time via `client.getNodeInfos()` (all tracked nodes, sorted by name) or `client.getNodeInfo(macAddress)` (e.g. `client.getNodeInfo(event.payload.macAddress)` or `client.getNodeInfo(punchLog.hostInfo.macAddress)`). `getNodeInfo` returns `null` until at least one message from that node has been received (even if configured in `dns`).
+Poll node state (`NodeInfo`: `signalInfo`, battery %, CPU temperature, punch codes) synchronously at any time via `client.getNodeInfos()` (all tracked nodes, sorted by name) or `client.getNodeInfo(macAddress)` (e.g. `client.getNodeInfo(event.payload.macAddress)` or `client.getNodeInfo(punchLog.hostInfo.macAddress)`). `getNodeInfo` returns `null` until at least one message from that node has been received (even if configured in `dns`).
 
 ### Signal Strength (`SignalStrength`)
 

@@ -92,9 +92,14 @@ async function main() {
     }
 
     switch (event.type) {
-      case 'CellularLog':
+      case 'CellularLog': {
         console.log(`[CellularLog] ${event.payload.text}`);
+        const node = client.getNodeInfo(event.payload.macAddress);
+        if (node) {
+          console.log('[NodeInfo]', { ...node, signalSticks: formatSignal(node.signalInfo) });
+        }
         break;
+      }
       case 'SiPunches':
         for (const punchLog of event.payload) {
           console.log(`[SiPunch] ${punchLog.hostInfo.name} ${punchLog.punch.card} punched ${punchLog.punch.code} at ${punchLog.punch.time}, latency ${punchLog.latencyMs}ms`);
@@ -108,15 +113,6 @@ async function main() {
         console.log(`[MeshtasticLog]${meta} ${event.payload.text}`);
         break;
       }
-      case 'NodeInfos':
-        console.log(
-          '[NodeInfos]',
-          event.payload.map((node) => ({
-            ...node,
-            signalSticks: formatSignal(node.signalInfo),
-          })),
-        );
-        break;
     }
   });
 

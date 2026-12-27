@@ -16,7 +16,6 @@ pub enum YarocEvent {
     CellularLog(CellularLogPayload),
     SiPunches(Vec<SiPunchLog>),
     MeshtasticLog(MeshtasticLogPayload),
-    NodeInfos(Vec<NodeInfo>),
 }
 
 fn convert_event(event: EventRs) -> Option<YarocEvent> {
@@ -59,9 +58,6 @@ fn convert_event(event: EventRs) -> Option<YarocEvent> {
                 gateway_id: Some(service_envelope.gateway_id),
             }))
         }
-        EventRs::NodeInfos(node_infos) => Some(YarocEvent::NodeInfos(
-            node_infos.into_iter().map(NodeInfo::from).collect(),
-        )),
         EventRs::NodeTimedOut { mac_address, name } => {
             if mac_address.is_meshtastic() {
                 Some(YarocEvent::MeshtasticLog(MeshtasticLogPayload {
@@ -80,7 +76,10 @@ fn convert_event(event: EventRs) -> Option<YarocEvent> {
                 }))
             }
         }
-        EventRs::SiPunch(_) | EventRs::DeviceEvent { .. } => None,
+        EventRs::NodeConnected { .. }
+        | EventRs::NodeDisconnected { .. }
+        | EventRs::SiPunch(_)
+        | EventRs::DeviceEvent { .. } => None,
     }
 }
 
@@ -94,7 +93,10 @@ fn event_mac_address(event: &EventRs) -> Option<MacAddress> {
             .map(|p| p.host_info.mac_address)
             .or_else(|| envelope.packet.as_ref().map(|p| MacAddress::Meshtastic(p.from))),
         EventRs::NodeTimedOut { mac_address, .. } => Some(*mac_address),
-        EventRs::NodeInfos(_) | EventRs::SiPunch(_) | EventRs::DeviceEvent { .. } => None,
+        EventRs::NodeConnected { .. }
+        | EventRs::NodeDisconnected { .. }
+        | EventRs::SiPunch(_)
+        | EventRs::DeviceEvent { .. } => None,
     }
 }
 
@@ -125,21 +127,13 @@ impl NodeCache {
         event: EventRs,
     ) -> Option<YarocEvent> {
         let updated_mac = event_mac_address(&event);
-        let is_node_infos = matches!(event, EventRs::NodeInfos(_));
         let js_event = convert_event(event);
 
-        if let Ok(mut guard) = self.nodes.lock() {
-            if is_node_infos {
-                for (&mac, entry) in guard.iter_mut() {
-                    if let Some(node) = lookup_node(mac) {
-                        *entry = NodeInfo::from(node);
-                    }
-                }
-            } else if let Some(mac) = updated_mac
-                && let Some(node) = lookup_node(mac)
-            {
-                guard.insert(mac, NodeInfo::from(node));
-            }
+        if let Ok(mut guard) = self.nodes.lock()
+            && let Some(mac) = updated_mac
+            && let Some(node) = lookup_node(mac)
+        {
+            guard.insert(mac, NodeInfo::from(node));
         }
 
         js_event
@@ -333,77 +327,22 @@ mod tests {
     }
 
     #[test]
-    fn test_convert_event_node_infos() {
-        let js_event = convert_event(EventRs::NodeInfos(vec![
-            NodeInfoRs {
-                battery_percentage: Some(88),
-                cpu_temperature: Some(47.2),
-                codes: vec![31],
-                ..node_info(
-                    "cell01",
-                    SignalInfoRs::Cellular(CellularStateRs::Cell(lte_signal(-85, 150))),
-                )
-            },
-            NodeInfoRs {
-                battery_percentage: Some(75),
-                ..node_info(
-                    "msh01",
-                    SignalInfoRs::Meshtastic(MeshtasticStateRs::LoRa(
-                        LoraSignalInfoRs::new(-110, -2.5, 1).unwrap(),
-                    )),
-                )
-            },
-            NodeInfoRs {
-                last_update: None,
-                ..node_info(
-                    "disc01",
-                    SignalInfoRs::Cellular(CellularStateRs::Disconnected),
-                )
-            },
-        ]))
-        .unwrap();
-
-        let json = serde_json::to_value(&js_event).unwrap();
-        assert_eq!(
-            json["payload"][0]["signalInfo"],
-            serde_json::json!({
-                "kind": "Cellular",
-                "info": {
-                    "kind": "Cell",
-                    "signalStrength": 4,
-                    "networkType": "Lte",
-                    "rsrpDbm": -85,
-                    "snr": 15.0
-                }
+    fn test_convert_event_node_connect_disconnect_ignored() {
+        let mac = MacAddress::default();
+        assert!(
+            convert_event(EventRs::NodeConnected {
+                mac_address: mac,
+                name: "cell01".to_string(),
             })
+            .is_none()
         );
-        assert_eq!(
-            json["payload"][0]["cpuTemperature"],
-            serde_json::json!(47.2)
-        );
-        assert_eq!(
-            json["payload"][1]["signalInfo"],
-            serde_json::json!({
-                "kind": "Meshtastic",
-                "info": {
-                    "kind": "Lora",
-                    "signalStrength": 3,
-                    "rssiDbm": -110,
-                    "snr": -2.5,
-                    "hopCount": 1
-                }
+        assert!(
+            convert_event(EventRs::NodeDisconnected {
+                mac_address: mac,
+                name: "cell01".to_string(),
             })
+            .is_none()
         );
-        assert_eq!(
-            json["payload"][2]["signalInfo"],
-            serde_json::json!({
-                "kind": "Cellular",
-                "info": { "kind": "Disconnected" }
-            })
-        );
-        let disc_obj = json["payload"][2].as_object().unwrap();
-        assert!(!disc_obj.contains_key("cpuTemperature"));
-        assert!(!disc_obj.contains_key("batteryPercentage"));
     }
 
     #[test]
@@ -553,27 +492,29 @@ mod tests {
             }
         );
 
-        // NodeInfos immediately after explicit cellular disconnect only emits NodeInfos
-        assert!(matches!(
-            cache.process_event(
-                |m| fleet.node_info(m),
-                EventRs::NodeInfos(fleet.node_infos()),
-            ),
-            Some(YarocEvent::NodeInfos(_))
-        ));
+        // NodeDisconnected events are suppressed in NAPI
+        assert!(
+            cache
+                .process_event(
+                    |m| fleet.node_info(m),
+                    EventRs::NodeDisconnected {
+                        mac_address: mac,
+                        name: "spe01".to_string(),
+                    },
+                )
+                .is_none()
+        );
 
-        // 4. NodeInfos snapshot refreshes cached entries (e.g. after timeout)
-        fleet
+        // 4. Subsequent CellularLog updates cached entries after disconnect
+        let reconnect = fleet
             .process_mqtt_message(MqttMessage::CellularStatus(
                 mac,
                 Local::now(),
                 encode_mch_status(-85, 150, 50.5),
             ))
+            .unwrap()
             .unwrap();
-        cache.process_event(
-            |m| fleet.node_info(m),
-            EventRs::NodeInfos(fleet.node_infos()),
-        );
+        cache.process_event(|m| fleet.node_info(m), reconnect);
         let node = cache.get("000000001234").unwrap();
         assert_eq!(node.signal_info, expected_lte);
         assert_eq!(node.cpu_temperature, Some(50.5));
@@ -680,14 +621,18 @@ mod tests {
             }
         );
 
-        // 3. Subsequent NodeInfos while still disconnected only emits NodeInfos
-        assert!(matches!(
-            cache.process_event(
-                |_| Some(disconnected.clone()),
-                EventRs::NodeInfos(vec![disconnected.clone()]),
-            ),
-            Some(YarocEvent::NodeInfos(_))
-        ));
+        // 3. Subsequent NodeDisconnected while still disconnected is ignored
+        assert!(
+            cache
+                .process_event(
+                    |_| Some(disconnected.clone()),
+                    EventRs::NodeDisconnected {
+                        mac_address: mac,
+                        name: "msh01".to_string(),
+                    },
+                )
+                .is_none()
+        );
     }
 
     #[test]
@@ -744,14 +689,18 @@ mod tests {
             }
         );
 
-        // 3. Subsequent NodeInfos while still disconnected only emits NodeInfos
-        assert!(matches!(
-            cache.process_event(
-                |_| Some(disconnected.clone()),
-                EventRs::NodeInfos(vec![disconnected.clone()]),
-            ),
-            Some(YarocEvent::NodeInfos(_))
-        ));
+        // 3. Subsequent NodeDisconnected while still disconnected is ignored
+        assert!(
+            cache
+                .process_event(
+                    |_| Some(disconnected.clone()),
+                    EventRs::NodeDisconnected {
+                        mac_address: mac,
+                        name: "spe01".to_string(),
+                    },
+                )
+                .is_none()
+        );
     }
 
     #[test]

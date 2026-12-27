@@ -95,22 +95,17 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
     codes: [31],
   };
 
-  const event: YarocEvent = { type: 'NodeInfos', payload: [nodeInfo] };
-  if ('type' in event && event.type === 'NodeInfos') {
-    assert.equal(event.payload[0].cpuTemperature, 42.5);
-    assert.deepEqual(event.payload[0].signalInfo, {
-      kind: 'Meshtastic',
-      info: {
-        kind: 'Lora',
-        signalStrength: 4,
-        rssiDbm: -98,
-        snr: 6.5,
-        hopCount: 1,
-      },
-    });
-  } else {
-    assert.fail('Expected NodeInfos YarocEvent');
-  }
+  assert.equal(nodeInfo.cpuTemperature, 42.5);
+  assert.deepEqual(nodeInfo.signalInfo, {
+    kind: 'Meshtastic',
+    info: {
+      kind: 'Lora',
+      signalStrength: 4,
+      rssiDbm: -98,
+      snr: 6.5,
+      hopCount: 1,
+    },
+  });
 
   const networkType: NetworkType = 'Nr5g';
   const cellularSignal: CellularSignalInfo = {
