@@ -100,9 +100,8 @@ impl MessageHandler {
     /// Returns the next processed event from the active event sources.
     ///
     /// This function asynchronously polls multiple message streams (MQTT background tasks, Meshtastic
-    /// packet receiver stream, SportIdent event stream, node inactivity timeouts, and node info
-    /// publication interval) using `tokio::select!`. It returns the first successfully decoded and
-    /// processed `Event`.
+    /// packet receiver stream, SportIdent event stream, and node connectivity/timeout events) using
+    /// `tokio::select!`. It returns the first successfully decoded and processed `Event`.
     ///
     /// # Errors
     ///
@@ -110,6 +109,9 @@ impl MessageHandler {
     pub async fn next_event(&mut self) -> crate::Result<Event> {
         self.init();
         loop {
+            if let Some(event) = self.fleet_state.pop_pending_event() {
+                return Ok(event);
+            }
             tokio::select! {
                 Some(mqtt_message) = self.mqtt_streams.next(), if !self.mqtt_streams.is_empty() => {
                     let mqtt_message = mqtt_message?;
@@ -587,5 +589,41 @@ mod tests {
             }
             _ => panic!("Expected Event::SiPunchesMeshtastic"),
         }
+    }
+
+    #[tokio::test]
+    async fn test_message_handler_drains_transition_events_in_causal_order() {
+        let (mut handler, _punch_tx, _mesh_tx, mqtt_tx) = MessageHandler::new_for_test();
+        let mac = MacAddress::default();
+        let mch = crate::test_utils::mini_call_home_bytes(Default::default());
+        let disc = crate::test_utils::disconnected_bytes("Unknown");
+
+        // Buffer both messages before polling so tokio::select! would see mqtt_streams ready
+        mqtt_tx
+            .send(Ok(crate::mqtt::Message::CellularStatus(
+                mac,
+                Local::now(),
+                mch,
+            )))
+            .unwrap();
+        mqtt_tx
+            .send(Ok(crate::mqtt::Message::CellularStatus(
+                mac,
+                Local::now(),
+                disc,
+            )))
+            .unwrap();
+
+        let e1 = timeout(Duration::from_secs(1), handler.next_event()).await.unwrap().unwrap();
+        assert!(matches!(e1, Event::CellularLog(_)));
+
+        let e2 = timeout(Duration::from_secs(1), handler.next_event()).await.unwrap().unwrap();
+        assert!(matches!(e2, Event::NodeConnected { mac_address, .. } if mac_address == mac));
+
+        let e3 = timeout(Duration::from_secs(1), handler.next_event()).await.unwrap().unwrap();
+        assert!(matches!(e3, Event::CellularLog(_)));
+
+        let e4 = timeout(Duration::from_secs(1), handler.next_event()).await.unwrap().unwrap();
+        assert!(matches!(e4, Event::NodeDisconnected { mac_address, .. } if mac_address == mac));
     }
 }

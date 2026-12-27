@@ -71,8 +71,11 @@ async fn main() {
                         Event::MeshtasticLog(log, _) => {
                             info!("Meshtastic: {log}");
                         }
-                        Event::NodeInfos(node_infos) => {
-                            info!("Node Infos: {node_infos:?}");
+                        Event::NodeConnected { mac_address, name } => {
+                            info!("Node connected: {name} ({mac_address})");
+                        }
+                        Event::NodeDisconnected { mac_address, name } => {
+                            info!("Node disconnected: {name} ({mac_address})");
                         }
                         Event::NodeTimedOut { mac_address, name } => {
                             info!("Node timed out: {name} ({mac_address})");

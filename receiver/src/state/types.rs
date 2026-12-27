@@ -60,8 +60,20 @@ pub enum Event {
     SiPunch(SiPunch),
     /// A telemetry or status update from a Meshtastic node.
     MeshtasticLog(MeshtasticLog, Box<ServiceEnvelope>),
-    /// A collective update of the statuses of all nodes.
-    NodeInfos(Vec<NodeInfo>),
+    /// A node connected or reconnected after being disconnected or timed out.
+    NodeConnected {
+        /// The MAC address of the connected node.
+        mac_address: MacAddress,
+        /// The resolved name of the connected node.
+        name: String,
+    },
+    /// A node explicitly disconnected.
+    NodeDisconnected {
+        /// The MAC address of the disconnected node.
+        mac_address: MacAddress,
+        /// The resolved name of the disconnected node.
+        name: String,
+    },
     /// A node exceeded its inactivity timeout and was marked disconnected.
     NodeTimedOut {
         /// The MAC address of the timed-out node.

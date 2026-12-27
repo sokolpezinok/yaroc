@@ -2,9 +2,8 @@ use ::meshtastic::protobufs::{MeshPacket, ServiceEnvelope};
 use chrono::DateTime;
 use chrono::prelude::*;
 use log::{debug, info, trace};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
-use tokio::sync::Notify;
 
 use crate::error::Error;
 use crate::logs::{CellularLogMessage, SiPunchLog};
@@ -42,9 +41,8 @@ pub struct FleetState {
     cellular_timeout: Duration,
     /// The duration since the last activity before a Meshtastic node is considered offline.
     meshtastic_timeout: Duration,
-    /// Signal notifier triggered when node infos should be published immediately
-    /// (e.g., when a node joins, reconnects, disconnects, or times out).
-    node_infos_notify: Notify,
+    /// Pending node connectivity transition events queued during message processing.
+    pending_events: VecDeque<Event>,
     /// Optional fixed timezone offset used for timestamps (`None` uses the local timezone dynamically).
     timezone: Option<FixedOffset>,
 }
@@ -59,7 +57,7 @@ impl Default for FleetState {
             timeouts: NodeTimeouts::default(),
             meshtastic_timeout: Duration::from_secs(600),
             cellular_timeout: Duration::from_secs(120),
-            node_infos_notify: Notify::new(),
+            pending_events: VecDeque::new(),
             timezone: None,
         }
     }
@@ -167,9 +165,13 @@ impl FleetState {
         let log_message = cellular::decode_status(payload, host_info, now)?;
         if matches!(log_message, CellularLogMessage::Disconnected { .. }) {
             let status = self.get_or_insert_cellular(mac_address, false);
+            let was_connected = status.is_connected();
             status.apply_log(&log_message, now);
+            let name = status.name().to_string();
             self.timeouts.cancel(&mac_address);
-            self.node_infos_notify.notify_one();
+            if was_connected {
+                self.pending_events.push_back(Event::NodeDisconnected { mac_address, name });
+            }
         } else {
             self.cellular_node_status(mac_address).apply_log(&log_message, now);
         }
@@ -314,24 +316,25 @@ impl FleetState {
         None
     }
 
-    /// Async loop selection that expires timed-out nodes and publishes node info reports when
-    /// a node joins, reconnects, disconnects, or times out.
+    /// Pops the next queued node connectivity transition event, if any.
+    pub fn pop_pending_event(&mut self) -> Option<Event> {
+        self.pending_events.pop_front()
+    }
+
+    /// Async loop selection that drains queued node transition events and expires timed-out nodes.
     pub async fn next_timer_event(&mut self) -> Event {
+        if let Some(event) = self.pending_events.pop_front() {
+            return event;
+        }
         loop {
-            tokio::select! {
-                biased;
-                Some(expired) = self.timeouts.next_expired(), if !self.timeouts.is_empty() => {
-                    if let Some(name) = self.expire_node(expired) {
-                        self.node_infos_notify.notify_one();
-                        return Event::NodeTimedOut {
-                            mac_address: expired,
-                            name,
-                        };
-                    }
-                }
-                _ = self.node_infos_notify.notified() => {
-                    return Event::NodeInfos(self.node_infos());
-                }
+            let Some(expired) = self.timeouts.next_expired().await else {
+                return std::future::pending().await;
+            };
+            if let Some(name) = self.expire_node(expired) {
+                return Event::NodeTimedOut {
+                    mac_address: expired,
+                    name,
+                };
             }
         }
     }
@@ -348,13 +351,17 @@ impl FleetState {
     /// Retrieves or creates a status tracker for a given Meshtastic host, resetting its timeout.
     fn msh_node_status(&mut self, host_info: &HostInfo) -> &mut MeshtasticNodeStatus {
         let mac_addr = host_info.mac_address;
+        let mut inserted = false;
         let status = self.meshtastic_statuses.entry(mac_addr).or_insert_with(|| {
             info!("New Meshtastic node discovered: {}", host_info.name);
-            self.node_infos_notify.notify_one();
+            inserted = true;
             MeshtasticNodeStatus::new(host_info.name.clone())
         });
-        if !status.is_connected() {
-            self.node_infos_notify.notify_one();
+        if inserted || !status.is_connected() {
+            self.pending_events.push_back(Event::NodeConnected {
+                mac_address: mac_addr,
+                name: status.name.clone(),
+            });
         }
         self.timeouts.arm_or_reset(mac_addr, self.meshtastic_timeout);
         status
@@ -366,15 +373,19 @@ impl FleetState {
         mac_addr: MacAddress,
         arm_timeout: bool,
     ) -> &mut CellularNodeStatus {
+        let mut inserted = false;
         let status = self.cellular_statuses.entry(mac_addr).or_insert_with(|| {
             let name = self.dns.get(&mac_addr).map_or("Unknown", String::as_str);
             info!("New cellular node discovered: {name}");
-            self.node_infos_notify.notify_one();
+            inserted = true;
             CellularNodeStatus::new(HostInfo::new(name, mac_addr))
         });
         if arm_timeout {
-            if !status.is_connected() {
-                self.node_infos_notify.notify_one();
+            if inserted || !status.is_connected() {
+                self.pending_events.push_back(Event::NodeConnected {
+                    mac_address: mac_addr,
+                    name: status.name().to_string(),
+                });
             }
             self.timeouts.arm_or_reset(mac_addr, self.cellular_timeout);
         }
@@ -407,15 +418,38 @@ mod tests {
         mini_call_home_bytes, punches_bytes,
     };
 
-    async fn next_node_infos(state: &mut FleetState) -> Vec<NodeInfo> {
-        let Event::NodeInfos(node_infos) =
-            tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
-                .await
-                .expect("expected Event::NodeInfos")
-        else {
-            panic!("Expected Event::NodeInfos");
-        };
-        node_infos
+    async fn assert_node_connected(
+        state: &mut FleetState,
+        expected_mac: MacAddress,
+        expected_name: &str,
+    ) {
+        let event = tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
+            .await
+            .expect("expected Event::NodeConnected");
+        std::assert_matches!(
+            event,
+            Event::NodeConnected {
+                mac_address,
+                ref name,
+            } if mac_address == expected_mac && name == expected_name
+        );
+    }
+
+    async fn assert_node_disconnected(
+        state: &mut FleetState,
+        expected_mac: MacAddress,
+        expected_name: &str,
+    ) {
+        let event = tokio::time::timeout(Duration::from_secs(1), state.next_timer_event())
+            .await
+            .expect("expected Event::NodeDisconnected");
+        std::assert_matches!(
+            event,
+            Event::NodeDisconnected {
+                mac_address,
+                ref name,
+            } if mac_address == expected_mac && name == expected_name
+        );
     }
 
     async fn assert_timed_out(
@@ -533,7 +567,7 @@ mod tests {
             }),
             now,
         );
-        next_node_infos(&mut state).await;
+        assert_node_connected(&mut state, mac, "spe01").await;
         assert!(state.timeouts.has_pending(&mac));
 
         let buffer = disconnected_bytes("spe01");
@@ -541,13 +575,17 @@ mod tests {
         std::assert_matches!(log_message, CellularLogMessage::Disconnected { .. });
         assert!(!state.timeouts.has_pending(&mac));
 
-        // Disconnect should trigger NodeInfos immediately
-        let node_infos = next_node_infos(&mut state).await;
-        assert_eq!(node_infos.len(), 1);
+        // Disconnect should emit NodeDisconnected immediately
+        assert_node_disconnected(&mut state, mac, "spe01").await;
         assert_eq!(
-            node_infos[0].signal_info,
+            state.node_infos()[0].signal_info,
             SignalInfo::Cellular(CellularState::Disconnected)
         );
+        assert_no_timer_event(&mut state).await;
+
+        // A duplicate disconnect while already disconnected should not emit another NodeDisconnected
+        state.status_update(&buffer, mac, now).unwrap();
+        assert_no_timer_event(&mut state).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -565,14 +603,15 @@ mod tests {
         let t1 = DateTime::parse_from_rfc3339("2026-06-19T10:00:00+01:00").unwrap();
         state.status_update(&buffer, mac, t1).unwrap();
 
-        let node_infos = next_node_infos(&mut state).await;
+        assert_node_connected(&mut state, mac, "spe01").await;
+        let node_infos = state.node_infos();
         assert_eq!(node_infos.len(), 1);
         std::assert_matches!(
             node_infos[0].signal_info,
             SignalInfo::Cellular(CellularState::Cell(_))
         );
 
-        // Activity before the timeout expires should reset the timer
+        // Activity before the timeout expires should reset the timer without emitting NodeConnected
         tokio::time::advance(Duration::from_secs(80)).await;
         state.status_update(&buffer, mac, t1).unwrap();
         tokio::time::advance(Duration::from_secs(80)).await;
@@ -582,10 +621,10 @@ mod tests {
             SignalInfo::Cellular(CellularState::Cell(_))
         );
 
-        // Advancing past the remaining timeout should emit NodeTimedOut then NodeInfos
+        // Advancing past the remaining timeout should emit NodeTimedOut only
         tokio::time::advance(Duration::from_secs(40)).await;
         assert_timed_out(&mut state, mac, "spe01").await;
-        let node_infos = next_node_infos(&mut state).await;
+        let node_infos = state.node_infos();
         assert_eq!(node_infos.len(), 1);
         assert_eq!(
             node_infos[0].signal_info,
@@ -594,11 +633,11 @@ mod tests {
         assert_eq!(node_infos[0].last_update, Some(t1));
         assert!(!state.timeouts.has_pending(&mac));
 
-        // Reconnecting after timeout should emit NodeInfos immediately and re-arm the timeout
+        // Reconnecting after timeout should emit NodeConnected immediately and re-arm the timeout
         state.status_update(&buffer, mac, t1).unwrap();
-        let node_infos = next_node_infos(&mut state).await;
+        assert_node_connected(&mut state, mac, "spe01").await;
         std::assert_matches!(
-            node_infos[0].signal_info,
+            state.node_infos()[0].signal_info,
             SignalInfo::Cellular(CellularState::Cell(_))
         );
         assert!(state.timeouts.has_pending(&mac));
@@ -606,12 +645,15 @@ mod tests {
 
         tokio::time::advance(Duration::from_secs(121)).await;
         assert_timed_out(&mut state, mac, "spe01").await;
-        let node_infos = next_node_infos(&mut state).await;
-        assert_eq!(node_infos.len(), 1);
         assert_eq!(
-            node_infos[0].signal_info,
+            state.node_infos()[0].signal_info,
             SignalInfo::Cellular(CellularState::Disconnected)
         );
+
+        // An explicit disconnect arriving after timeout should not emit NodeDisconnected
+        let disc = disconnected_bytes("spe01");
+        state.status_update(&disc, mac, t1).unwrap();
+        assert_no_timer_event(&mut state).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -629,7 +671,8 @@ mod tests {
         });
         state.status_update(&buf, mac, t1).unwrap();
 
-        let node_infos = next_node_infos(&mut state).await;
+        assert_node_connected(&mut state, mac, "spe01").await;
+        let node_infos = state.node_infos();
         assert_eq!(node_infos[0].last_update, Some(t1));
         assert_eq!(
             node_infos[0].signal_info,
@@ -664,9 +707,8 @@ mod tests {
         // A signal-less connected node still times out to Disconnected
         tokio::time::advance(Duration::from_secs(121)).await;
         assert_timed_out(&mut state, mac, "spe01").await;
-        let node_infos = next_node_infos(&mut state).await;
         assert_eq!(
-            node_infos[0].signal_info,
+            state.node_infos()[0].signal_info,
             SignalInfo::Cellular(CellularState::Disconnected)
         );
 
@@ -674,9 +716,9 @@ mod tests {
         let punch = SiPunch::new_send_last_record(1715004, 47, t2, 2).raw;
         state.punches(&punches_bytes(&[&punch]), mac, now).unwrap();
 
-        let node_infos = state.node_infos();
+        assert_node_connected(&mut state, mac, "spe01").await;
         assert_eq!(
-            node_infos[0].signal_info,
+            state.node_infos()[0].signal_info,
             SignalInfo::Cellular(CellularState::Connected)
         );
     }
@@ -886,34 +928,29 @@ mod tests {
             SignalInfo::Meshtastic(MeshtasticState::LoRa(_))
         );
 
-        next_node_infos(&mut state).await;
+        assert_node_connected(&mut state, mac, "msh_node").await;
+        assert_no_timer_event(&mut state).await;
 
         // Advance Tokio's virtual clock by the timeout duration (plus margin)
         tokio::time::advance(Duration::from_secs(601)).await;
 
-        // next_timer_event emits NodeTimedOut then a single NodeInfos
+        // next_timer_event emits only NodeTimedOut
         assert_timed_out(&mut state, mac, "msh_node").await;
-        let node_infos = next_node_infos(&mut state).await;
-
-        assert_eq!(node_infos.len(), 1);
         assert_eq!(
-            node_infos[0].signal_info,
+            state.node_infos()[0].signal_info,
             SignalInfo::Meshtastic(MeshtasticState::Disconnected)
         );
-
-        // No duplicate NodeInfos should be pending immediately after
         assert_no_timer_event(&mut state).await;
 
-        // Reconnecting after timeout should emit NodeInfos immediately
+        // Reconnecting after timeout should emit NodeConnected immediately
         let status = state.msh_node_status(&host_info);
         status.update_rssi_snr(
             LoraSignalInfo::new(-95, 3.0, 1).unwrap(),
             Local::now().into(),
         );
-        let node_infos = next_node_infos(&mut state).await;
-        assert_eq!(node_infos.len(), 1);
+        assert_node_connected(&mut state, mac, "msh_node").await;
         std::assert_matches!(
-            node_infos[0].signal_info,
+            state.node_infos()[0].signal_info,
             SignalInfo::Meshtastic(MeshtasticState::LoRa(_))
         );
         assert_no_timer_event(&mut state).await;
@@ -929,7 +966,8 @@ mod tests {
         state.status_update(&buf, mac, now).unwrap();
         assert!(!state.timeouts.has_pending(&mac));
 
-        let node_infos = next_node_infos(&mut state).await;
+        assert_node_disconnected(&mut state, mac, "spe01").await;
+        let node_infos = state.node_infos();
         assert_eq!(node_infos.len(), 1);
         assert_eq!(
             node_infos[0].signal_info,
@@ -966,7 +1004,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn test_no_periodic_node_infos_emitted_when_idle() {
+    async fn test_no_events_emitted_when_idle() {
         let mut state = FleetState::default();
         tokio::time::advance(Duration::from_secs(300)).await;
         assert_no_timer_event(&mut state).await;
