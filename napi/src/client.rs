@@ -130,6 +130,12 @@ impl MqttClient {
         self.node_cache.get(&mac_address)
     }
 
+    /// Returns the latest cached `NodeInfo` for all tracked nodes.
+    #[napi]
+    pub fn get_node_infos(&self) -> Vec<NodeInfo> {
+        self.node_cache.get_all()
+    }
+
     /// Stops the MQTT client and cancels its background event loop.
     #[napi]
     pub fn stop(&mut self) {

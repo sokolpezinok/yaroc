@@ -109,6 +109,16 @@ impl NodeCache {
         self.nodes.lock().ok()?.get(&mac).cloned()
     }
 
+    pub(crate) fn get_all(&self) -> Vec<NodeInfo> {
+        let mut nodes: Vec<NodeInfo> = self
+            .nodes
+            .lock()
+            .map(|guard| guard.values().cloned().collect())
+            .unwrap_or_default();
+        nodes.sort_by(|a, b| a.name.cmp(&b.name));
+        nodes
+    }
+
     pub(crate) fn process_event(
         &self,
         lookup_node: impl Fn(MacAddress) -> Option<NodeInfoRs>,
@@ -785,5 +795,44 @@ mod tests {
                 }
             }
         );
+    }
+
+    #[test]
+    fn test_node_cache_get_all_returns_nodes_sorted_by_name() {
+        let mac_a = MacAddress::Full(0x1111_1111_1111);
+        let mac_b = MacAddress::Meshtastic(0xdead_beef);
+        let cache = NodeCache::default();
+
+        assert!(cache.get_all().is_empty());
+
+        let msh_node = node_info(
+            "z_msh",
+            SignalInfoRs::Meshtastic(MeshtasticStateRs::OverWire),
+        );
+        let cell_node = node_info(
+            "a_cell",
+            SignalInfoRs::Cellular(CellularStateRs::Cell(lte_signal(-85, 120))),
+        );
+
+        let envelope = ServiceEnvelope {
+            packet: Some(MeshPacket {
+                from: 0xdead_beef,
+                ..Default::default()
+            }),
+            ..msh_envelope()
+        };
+        cache.process_event(
+            |m| (m == mac_b).then(|| msh_node.clone()),
+            EventRs::SiPunchesMeshtastic(vec![], envelope),
+        );
+
+        cache.process_event(
+            |m| (m == mac_a).then(|| cell_node.clone()),
+            mch_event("a_cell", mac_a, MiniCallHome::default()),
+        );
+
+        let all = cache.get_all();
+        let names: Vec<&str> = all.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, vec!["a_cell", "z_msh"]);
     }
 }
