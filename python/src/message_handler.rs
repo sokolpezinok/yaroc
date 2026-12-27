@@ -159,10 +159,8 @@ impl MessageHandler {
         let cached_node_infos = self.cached_node_infos.clone();
         crate::python::run_on_tokio(async move {
             let mut handler = inner.lock().await;
-            let message = handler
-                .next_event()
-                .await
-                .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+            let message =
+                handler.next_event().await.map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
             let event = Event::from_rs(message);
             if !matches!(
                 event,

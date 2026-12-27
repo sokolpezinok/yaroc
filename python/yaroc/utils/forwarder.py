@@ -200,8 +200,9 @@ class Forwarder:
             asyncio.create_task(self.client_group.loop()),
             asyncio.create_task(self.handle_messages()),
             asyncio.create_task(self.periodic_mini_call_home()),
-            asyncio.create_task(self._draw_status_loop()),
         ]
+        if self.drawer.enabled:
+            tasks.append(asyncio.create_task(self._draw_status_loop()))
 
         try:
             await shutdown_event.wait()

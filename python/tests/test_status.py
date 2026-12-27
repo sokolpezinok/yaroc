@@ -106,4 +106,5 @@ class TestStatus(unittest.TestCase):
         with self.assertLogs("root", level="WARNING") as cm:
             drawer = StatusDrawer({"model": "epd2in13_V2"})
             self.assertIsNone(drawer.epd)
+            self.assertFalse(drawer.enabled)
         self.assertTrue(any("yaroc[display]" in msg for msg in cm.output))

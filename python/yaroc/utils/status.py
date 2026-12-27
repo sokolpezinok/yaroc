@@ -79,6 +79,10 @@ class StatusDrawer:
                 logging.warning(f"Failed to initialize display: {err}")
         self.ignore: set[str] = set(display_config.get("ignore", []))
 
+    @property
+    def enabled(self) -> bool:
+        return self.epd is not None
+
     def generate_info_table(self, node_infos: list[NodeInfo]) -> list[list[str]]:
         def human_time(timestamp: datetime | None) -> str:
             if timestamp is None:
