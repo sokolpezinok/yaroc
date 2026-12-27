@@ -5,7 +5,6 @@ use log::{debug, info, trace};
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::sync::Notify;
-use tokio::time::Instant;
 
 use crate::error::Error;
 use crate::logs::{CellularLogMessage, SiPunchLog};
@@ -29,7 +28,7 @@ pub use types::{Event, NodeInfo, SignalInfo};
 /// Tracks the statuses, connection states, and data collections of the whole node fleet.
 ///
 /// It coordinates processing of messages from both cellular and Meshtastic nodes,
-/// handles timeouts, and schedules periodic node information updates.
+/// handles timeouts, and emits node info updates on state transitions.
 pub struct FleetState {
     /// A simple DNS-like map associating node MAC addresses with user-friendly names.
     dns: HashMap<MacAddress, String>,
@@ -39,14 +38,10 @@ pub struct FleetState {
     meshtastic_statuses: HashMap<MacAddress, MeshtasticNodeStatus>,
     /// Tracks timeouts of nodes to detect disconnects.
     timeouts: NodeTimeouts,
-    /// The minimum interval between node info broadcasts.
-    node_infos_interval: Duration,
     /// The duration since the last activity before a cellular node is considered offline.
     cellular_timeout: Duration,
     /// The duration since the last activity before a Meshtastic node is considered offline.
     meshtastic_timeout: Duration,
-    /// Timestamp when the node information list was last generated/sent.
-    last_node_info_push: Instant,
     /// Signal notifier triggered when node infos should be published immediately
     /// (e.g., when a new node joins or a cellular node disconnects).
     node_infos_notify: Notify,
@@ -62,10 +57,8 @@ impl Default for FleetState {
             cellular_statuses: HashMap::new(),
             meshtastic_statuses: HashMap::new(),
             timeouts: NodeTimeouts::default(),
-            node_infos_interval: Duration::from_secs(60),
             meshtastic_timeout: Duration::from_secs(600),
             cellular_timeout: Duration::from_secs(120),
-            last_node_info_push: Instant::now(),
             node_infos_notify: Notify::new(),
             timezone: None,
         }
@@ -83,12 +76,6 @@ impl FleetState {
             dns: dns.into_iter().map(|(name, mac)| (mac, name)).collect(),
             ..Default::default()
         }
-    }
-
-    /// Sets the periodic status update interval.
-    pub fn with_node_infos_interval(mut self, interval: Duration) -> Self {
-        self.node_infos_interval = interval;
-        self
     }
 
     /// Sets the inactivity timeout limit for cellular nodes.
@@ -328,9 +315,8 @@ impl FleetState {
     }
 
     /// Async loop selection that expires timed-out nodes and publishes node info reports when
-    /// the interval expires, a new node joins, or a cellular node disconnects.
+    /// a new node joins, a cellular node disconnects, or a node times out.
     pub async fn next_timer_event(&mut self) -> Event {
-        let next_node_infos = self.last_node_info_push + self.node_infos_interval;
         loop {
             tokio::select! {
                 biased;
@@ -344,11 +330,6 @@ impl FleetState {
                     }
                 }
                 _ = self.node_infos_notify.notified() => {
-                    self.last_node_info_push = Instant::now();
-                    return Event::NodeInfos(self.node_infos());
-                }
-                _ = tokio::time::sleep_until(next_node_infos) => {
-                    self.last_node_info_push = Instant::now();
                     return Event::NodeInfos(self.node_infos());
                 }
             }
@@ -554,7 +535,7 @@ mod tests {
         std::assert_matches!(log_message, CellularLogMessage::Disconnected { .. });
         assert!(!state.timeouts.has_pending(&mac));
 
-        // Disconnect should trigger NodeInfos immediately without waiting 60s
+        // Disconnect should trigger NodeInfos immediately
         let node_infos = next_node_infos(&mut state).await;
         assert_eq!(node_infos.len(), 1);
         assert_eq!(
@@ -566,8 +547,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn test_cellular_timeout() {
         let mac = MacAddress::Full(0x1234_5678_90ab);
-        let mut state = FleetState::new(vec![("spe01".to_owned(), mac)])
-            .with_node_infos_interval(Duration::from_secs(600));
+        let mut state = FleetState::new(vec![("spe01".to_owned(), mac)]);
 
         let buffer = mini_call_home_bytes(MiniCallHome {
             network_type: EnumValue::Known(yaroc_common::proto::CellNetworkType::LteM),
@@ -629,8 +609,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn test_cellular_status_without_signal_info() {
         let mac = MacAddress::default();
-        let mut state = FleetState::new(vec![("spe01".to_owned(), mac)])
-            .with_node_infos_interval(Duration::from_secs(600));
+        let mut state = FleetState::new(vec![("spe01".to_owned(), mac)]);
         let tz = FixedOffset::east_opt(3600).unwrap();
         let t1 = DateTime::parse_from_rfc3339("2026-06-19T10:00:00+01:00").unwrap();
         let t2 = DateTime::parse_from_rfc3339("2026-06-19T10:01:00+01:00").unwrap();
@@ -904,8 +883,7 @@ mod tests {
         // Advance Tokio's virtual clock by the timeout duration (plus margin)
         tokio::time::advance(Duration::from_secs(601)).await;
 
-        // next_timer_event emits NodeTimedOut then a single NodeInfos (even though
-        // node_infos_interval also elapsed during the 601s advance)
+        // next_timer_event emits NodeTimedOut then a single NodeInfos
         assert_timed_out(&mut state, mac, "msh_node").await;
         let node_infos = next_node_infos(&mut state).await;
 
@@ -963,5 +941,12 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_no_periodic_node_infos_emitted_when_idle() {
+        let mut state = FleetState::default();
+        tokio::time::advance(Duration::from_secs(300)).await;
+        assert_no_timer_event(&mut state).await;
     }
 }

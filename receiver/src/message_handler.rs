@@ -145,7 +145,6 @@ impl MessageHandler {
 pub struct MessageHandlerBuilder {
     dns: Vec<(String, MacAddress)>,
     mqtt_configs: Vec<MqttConfig>,
-    node_infos_interval: Duration,
     cellular_timeout: Duration,
     meshtastic_timeout: Duration,
     fake_punch_config: Option<FakePunchConfig>,
@@ -159,7 +158,6 @@ impl Default for MessageHandlerBuilder {
         Self {
             dns: Vec::new(),
             mqtt_configs: Vec::new(),
-            node_infos_interval: Duration::from_secs(60),
             cellular_timeout: Duration::from_secs(120),
             meshtastic_timeout: Duration::from_secs(600),
             config: UsbSerialConfig::default(),
@@ -185,12 +183,6 @@ impl MessageHandlerBuilder {
     /// Sets the MQTT configs to subscribe to.
     pub fn with_mqtt_configs(mut self, configs: Vec<MqttConfig>) -> Self {
         self.mqtt_configs = configs;
-        self
-    }
-
-    /// Sets the node info publication interval.
-    pub fn with_node_infos_interval(mut self, interval: Duration) -> Self {
-        self.node_infos_interval = interval;
         self
     }
 
@@ -271,7 +263,6 @@ impl MessageHandlerBuilder {
         }
 
         let mut fleet_state = FleetState::new(self.dns)
-            .with_node_infos_interval(self.node_infos_interval)
             .with_cellular_timeout(self.cellular_timeout)
             .with_meshtastic_timeout(self.meshtastic_timeout);
         if let Some(timezone) = self.timezone {
@@ -334,7 +325,7 @@ mod tests {
         }
 
         /// Creates a handler tailored for testing, bypassing factories and exposing senders directly.
-        pub fn new_for_test(node_infos_interval: Duration) -> TestChannels {
+        pub fn new_for_test() -> TestChannels {
             let (mesh_packet_tx, mesh_packet_rx) = unbounded_channel();
             let (punch_tx, punch_rx) = unbounded_channel();
             let (mqtt_tx, mqtt_rx) = unbounded_channel();
@@ -343,7 +334,7 @@ mod tests {
             let mesh_streams = SelectAll::from_iter([Self::rx_into_stream(mesh_packet_rx).boxed()]);
             let si_streams = SelectAll::from_iter([Self::rx_into_stream(punch_rx).boxed()]);
             let handler = Self {
-                fleet_state: FleetState::new(vec![]).with_node_infos_interval(node_infos_interval),
+                fleet_state: FleetState::new(vec![]),
                 mesh_streams,
                 si_streams,
                 mqtt_streams,
@@ -359,8 +350,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_message_handler_punch_event() {
-        let (mut handler, punch_tx, _mesh_tx, _mqtt_tx) =
-            MessageHandler::new_for_test(Duration::from_secs(60));
+        let (mut handler, punch_tx, _mesh_tx, _mqtt_tx) = MessageHandler::new_for_test();
 
         let mut raw_punch: RawPunch = [0; 20];
         raw_punch[0..3].copy_from_slice(&[1, 2, 3]);
@@ -419,8 +409,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_message_handler_device_event() {
-        let (mut handler, punch_tx, _mesh_tx, _mqtt_tx) =
-            MessageHandler::new_for_test(Duration::from_secs(60));
+        let (mut handler, punch_tx, _mesh_tx, _mqtt_tx) = MessageHandler::new_for_test();
 
         punch_tx
             .send(SportIdentMessage::DeviceEvent {
@@ -443,25 +432,9 @@ mod tests {
         }
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn test_message_handler_node_infos_interval() {
-        let (mut handler, _punch_tx, _mesh_tx, _mqtt_tx) =
-            MessageHandler::new_for_test(Duration::from_secs(60));
-
-        let task = tokio::spawn(async move { handler.next_event().await });
-        tokio::time::advance(Duration::from_secs(60)).await;
-
-        let event = task.await.unwrap().expect("next_event failed");
-        match event {
-            Event::NodeInfos(_) => {}
-            _ => panic!("Expected Event::NodeInfos"),
-        }
-    }
-
     #[tokio::test]
     async fn test_message_handler_mqtt_punch() {
-        let (mut handler, _punch_tx, _mesh_tx, mqtt_tx) =
-            MessageHandler::new_for_test(Duration::from_secs(60));
+        let (mut handler, _punch_tx, _mesh_tx, mqtt_tx) = MessageHandler::new_for_test();
 
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.793+01:00").unwrap();
         let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
@@ -553,8 +526,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_message_handler_encrypted_mesh_ignored() {
-        let (mut handler, punch_tx, mesh_tx, _mqtt_tx) =
-            MessageHandler::new_for_test(Duration::from_secs(60));
+        let (mut handler, punch_tx, mesh_tx, _mqtt_tx) = MessageHandler::new_for_test();
 
         let encrypted_envelope =
             crate::test_utils::encrypted_service_envelope(0xdeadbeef, vec![1, 2, 3], "!12345678");
@@ -587,8 +559,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_message_handler_decrypted_mesh_packet() {
-        let (mut handler, _punch_tx, mesh_tx, _mqtt_tx) =
-            MessageHandler::new_for_test(Duration::from_secs(60));
+        let (mut handler, _punch_tx, mesh_tx, _mqtt_tx) = MessageHandler::new_for_test();
 
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03+01:00").unwrap();
         let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
