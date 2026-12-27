@@ -68,7 +68,7 @@ async fn main(spawner: Spawner) {
         usb,
         saadc,
         mut flash,
-        mut bootloader_state,
+        bootloader_state,
         watchdog,
         device_config,
     } = device;
@@ -77,10 +77,6 @@ async fn main(spawner: Spawner) {
 
     ble.spawn(spawner);
     watchdog.spawn(spawner);
-
-    if let Err(err) = bootloader_state.mark_booted().await {
-        error!("Failed to mark firmware as booted: {:?}", err);
-    }
 
     let mut mqtt_config = MqttClientConfig {
         name: format!(24; "nrf52840-{mac_address}").unwrap(),

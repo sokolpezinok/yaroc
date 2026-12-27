@@ -104,8 +104,35 @@ impl Usb {
     }
 }
 
+const BOOT_CONFIRM_DELAY: Duration = Duration::from_secs(5);
+const MARK_BOOTED_RETRIES: usize = 3;
+
 #[embassy_executor::task]
 async fn dfu_detach_task(mut bootloader_state: BootloaderState<'static>) -> ! {
+    // Wait briefly so all spawned tasks (USB, modem, SAADC, etc.) survive initial startup
+    // before committing BOOT_MAGIC and disabling automatic rollback.
+    Timer::after(BOOT_CONFIRM_DELAY).await;
+    let mut booted = false;
+    for attempt in 1..=MARK_BOOTED_RETRIES {
+        match bootloader_state.mark_booted().await {
+            Ok(()) => {
+                booted = true;
+                break;
+            }
+            Err(err) => {
+                error!(
+                    "Failed to mark firmware as booted (attempt {}/{}): {:?}",
+                    attempt, MARK_BOOTED_RETRIES, err
+                );
+                Timer::after(Duration::from_millis(500)).await;
+            }
+        }
+    }
+    if !booted {
+        error!("Could not confirm boot state, resetting to allow bootloader recovery...");
+        cortex_m::peripheral::SCB::sys_reset();
+    }
+
     DFU_DETACH_SIGNAL.wait().await;
     info!("USB DFU detach requested, resetting into bootloader...");
     if let Err(e) = bootloader_state.mark_dfu().await {
