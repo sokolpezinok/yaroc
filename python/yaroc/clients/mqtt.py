@@ -108,8 +108,8 @@ class MqttClient(Client):
             try:
                 async with self.client:
                     logging.info(f"Connected to mqtt://{self.broker_url}")
-                    # Sleep forever
-                    await get_running_loop().create_future()
+                    async for _ in self.client.messages:
+                        pass
 
             except MqttError:
                 logging.error(f"Connection lost to mqtt://{self.broker_url}")
