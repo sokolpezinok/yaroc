@@ -15,6 +15,7 @@ use crate::status::NodeInfo;
 
 type EventTsfn = ThreadsafeFunction<Result<serde_json::Value>, (), serde_json::Value>;
 
+/// MQTT client that connects to configured brokers and streams YAROC events to JavaScript.
 #[napi]
 pub struct MqttClient {
     dns: Vec<DnsEntry>,
@@ -54,6 +55,9 @@ impl MqttClient {
         }
     }
 
+    /// Starts the MQTT client and invokes `callback` for each event or error.
+    ///
+    /// Emits `{ status: 'initialized' }` once the underlying handler is ready.
     #[napi]
     pub fn start(
         &mut self,
@@ -126,6 +130,7 @@ impl MqttClient {
         self.node_cache.get(&mac_address)
     }
 
+    /// Stops the MQTT client and cancels its background event loop.
     #[napi]
     pub fn stop(&mut self) {
         self.cancel_token.cancel();

@@ -5,20 +5,24 @@ use std::time::Duration;
 use yaroc_receiver::mqtt::MqttConfig as MqttConfigRs;
 use yaroc_receiver::system_info::MacAddress;
 
+/// Maps a human-readable node name to its MAC address.
 #[napi(object)]
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct DnsEntry {
     pub name: String,
+    /// Hex MAC address (e.g. `"1234567890ab"`) or Meshtastic node ID (e.g. `"!deadbeef"`).
     pub mac_address: String,
 }
 
+/// Configuration for connecting to an MQTT broker.
 #[napi(object)]
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct MqttConfig {
     pub url: String,
     pub port: u16,
+    /// Both `username` and `password` must be set to enable authentication.
     pub username: Option<String>,
     pub password: Option<String>,
     pub keep_alive_secs: u32,

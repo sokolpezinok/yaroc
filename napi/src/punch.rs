@@ -5,12 +5,14 @@ use yaroc_receiver::logs::SiPunchLog as SiPunchLogRs;
 
 use crate::status::{HostInfo, LoraSignalInfo};
 
+/// A single SportIdent punch record.
 #[napi(object)]
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SiPunch {
     pub card: u32,
     pub code: u32,
+    /// Punch timestamp formatted as RFC 3339.
     pub time: String,
     pub mode: u32,
 }
@@ -26,6 +28,7 @@ impl From<&SiPunchRs> for SiPunch {
     }
 }
 
+/// A SportIdent punch paired with receiving host metadata and delivery latency.
 #[napi(object)]
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +36,7 @@ pub struct SiPunchLog {
     pub punch: SiPunch,
     pub latency_ms: f64,
     pub host_info: HostInfo,
+    /// LoRa signal metrics when the punch arrived over Meshtastic.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signal_info: Option<LoraSignalInfo>,
 }

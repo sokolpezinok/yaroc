@@ -11,6 +11,7 @@ use yaroc_receiver::state::{
 };
 use yaroc_receiver::system_info::HostInfo as HostInfoRs;
 
+/// Qualitative signal quality level (`0` disconnected to `4` excellent).
 #[napi]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignalStrength {
@@ -94,6 +95,7 @@ impl From<HostInfoRs> for HostInfo {
     }
 }
 
+/// Cellular connection state and optional radio metrics.
 #[napi(discriminant = "kind")]
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all_fields = "camelCase")]
@@ -142,6 +144,7 @@ pub struct CellularLogPayload {
     pub battery_percentage: Option<u32>,
 }
 
+/// LoRa radio metrics reported for a Meshtastic packet.
 #[napi(object)]
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -163,6 +166,7 @@ impl From<&LoraSignalInfoRs> for LoraSignalInfo {
     }
 }
 
+/// Meshtastic connection state; `OverWire` indicates a packet received directly (not via LoRa).
 #[napi(discriminant = "kind")]
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all_fields = "camelCase")]
@@ -232,6 +236,7 @@ impl From<&SignalInfoRs> for SignalInfo {
     }
 }
 
+/// Cached status snapshot for a single node.
 #[napi(object)]
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -240,11 +245,14 @@ pub struct NodeInfo {
     pub signal_info: SignalInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub battery_percentage: Option<u32>,
+    /// CPU temperature in °C, rounded to one decimal place.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cpu_temperature: Option<f64>,
     pub codes: Vec<u16>,
+    /// Last status/heartbeat timestamp formatted as RFC 3339.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_update: Option<String>,
+    /// Last punch timestamp formatted as RFC 3339.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_punch: Option<String>,
 }
