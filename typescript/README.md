@@ -78,9 +78,6 @@ async function main() {
           console.log(`[Punch] ${punchLog.hostInfo.name} card ${punchLog.punch.card} code ${punchLog.punch.code}`);
         }
         break;
-      case 'SiPunch':
-        console.log(`[Single Punch] card ${event.payload.card} code ${event.payload.code} at ${event.payload.time}`);
-        break;
       case 'MeshtasticLog':
         console.log(`[Meshtastic] (${event.payload.channel}) ${event.payload.text}`);
         break;
@@ -114,7 +111,6 @@ The callback passed to `client.start()` receives a `YarocEvent` union:
 | :--- | :--- | :--- |
 | `{ status: 'initialized' }` | — | Emitted when background worker threads and MQTT connections are ready. |
 | `{ type: 'SiPunches' }` | `SiPunchLog[]` | Batch of SI punches with latency, optional `signalInfo` (`LoraSignalInfo`: `signalStrength`, RSSI, SNR, hop count), and host metadata. |
-| `{ type: 'SiPunch' }` | `SiPunch` | Individual punch event (card number, code, time, mode). |
 | `{ type: 'CellularLog' }` | `CellularLogPayload` | Cellular modem updates and disconnects (optional `signalInfo` of type `CellularSignalInfo`: `'Cell'` or `'Disconnected'`, and optional battery %). |
 | `{ type: 'MeshtasticLog' }` | `MeshtasticLogPayload` | Meshtastic radio packets and timeouts (sender MAC address, `signalInfo` of type `MeshtasticSignalInfo`: `'Lora'`, `'OverWire'`, or `'Disconnected'`, optional gateway ID & channel, message text). |
 | `{ type: 'NodeInfos' }` | `NodeInfo[]` | Periodic status report of nodes (`signalInfo` of type `SignalInfo`: `'Cellular'` wrapping `CellularSignalInfo` or `'Meshtastic'` wrapping `MeshtasticSignalInfo`, battery %, CPU temperature, punch codes). |

@@ -100,9 +100,6 @@ async function main() {
           console.log(`[SiPunch] ${punchLog.hostInfo.name} ${punchLog.punch.card} punched ${punchLog.punch.code} at ${punchLog.punch.time}, latency ${punchLog.latencyMs}ms`);
         }
         break;
-      case 'SiPunch':
-        console.log(`[SiPunch] ${event.payload.card} punched ${event.payload.code} at ${event.payload.time}`);
-        break;
       case 'MeshtasticLog': {
         const meta =
           event.payload.channel !== undefined

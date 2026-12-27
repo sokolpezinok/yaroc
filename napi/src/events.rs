@@ -5,7 +5,7 @@ use yaroc_receiver::logs::CellularLogMessage;
 use yaroc_receiver::state::{Event as EventRs, NodeInfo as NodeInfoRs};
 use yaroc_receiver::system_info::MacAddress;
 
-use crate::punch::{SiPunch, SiPunchLog};
+use crate::punch::SiPunchLog;
 use crate::status::{
     CellularLogPayload, CellularSignalInfo, MeshtasticLogPayload, MeshtasticSignalInfo, NodeInfo,
 };
@@ -15,7 +15,6 @@ use crate::status::{
 pub enum YarocEvent {
     CellularLog(CellularLogPayload),
     SiPunches(Vec<SiPunchLog>),
-    SiPunch(SiPunch),
     MeshtasticLog(MeshtasticLogPayload),
     NodeInfos(Vec<NodeInfo>),
 }
@@ -47,7 +46,6 @@ fn convert_event(event: EventRs) -> Option<YarocEvent> {
         EventRs::SiPunches(si_punches) | EventRs::SiPunchesMeshtastic(si_punches, _) => Some(
             YarocEvent::SiPunches(si_punches.into_iter().map(SiPunchLog::from).collect()),
         ),
-        EventRs::SiPunch(si_punch) => Some(YarocEvent::SiPunch(SiPunch::from(&si_punch))),
         EventRs::MeshtasticLog(msh_log, service_envelope) => {
             let signal_info = msh_log
                 .rssi_snr
@@ -82,7 +80,7 @@ fn convert_event(event: EventRs) -> Option<YarocEvent> {
                 }))
             }
         }
-        EventRs::DeviceEvent { .. } => None,
+        EventRs::SiPunch(_) | EventRs::DeviceEvent { .. } => None,
     }
 }
 
