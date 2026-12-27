@@ -47,6 +47,9 @@ pub enum LogType {
     /// Dump modem logs
     #[command(alias = "at-logs")]
     Modem,
+    /// Dump punch logs
+    #[command(alias = "punch")]
+    Punches,
 }
 
 #[cfg(test)]
@@ -105,6 +108,24 @@ mod tests {
                 log_type: LogType::Mch {
                     gpx: Some(PathBuf::from("track.gpx"))
                 }
+            }
+        );
+
+        let args_dump_punches =
+            Args::parse_from(["test_bin", "--port", "/dev/ttyACM0", "dump-logs", "punches"]);
+        assert_eq!(
+            args_dump_punches.command,
+            Command::DumpLogs {
+                log_type: LogType::Punches
+            }
+        );
+
+        let args_dump_punch_alias =
+            Args::parse_from(["test_bin", "--port", "/dev/ttyACM0", "dump-logs", "punch"]);
+        assert_eq!(
+            args_dump_punch_alias.command,
+            Command::DumpLogs {
+                log_type: LogType::Punches
             }
         );
     }

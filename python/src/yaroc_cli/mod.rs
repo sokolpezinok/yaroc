@@ -15,7 +15,7 @@ use pyo3::prelude::*;
 
 pub use cli::{Args, Command, LogType};
 pub use client::UsbDeviceClient;
-use logs::{dump_logged_at_response_logs, write_mch_logs_to_csv};
+use logs::{dump_logged_at_response_logs, write_mch_logs_to_csv, write_punch_logs_to_csv};
 pub use transport::SetTimeout;
 
 use crate::config::Config;
@@ -84,6 +84,14 @@ where
                 info!("Awaiting logs from the device");
                 dump_logged_at_response_logs(responses);
                 Ok(())
+            }
+            LogType::Punches => {
+                let responses = client
+                    .stream_punch_logs()
+                    .map_err(|e| format!("Failed to get punch logs: {e}"))?;
+                info!("Awaiting logs from the device");
+                write_punch_logs_to_csv(responses, out)
+                    .map_err(|e| format!("Failed to write punch logs to stdout: {e}"))
             }
         },
     }
@@ -279,5 +287,39 @@ mod tests {
         )
         .unwrap();
         assert!(out.is_empty());
+    }
+
+    #[test]
+    fn test_execute_command_dump_logs_punches() {
+        use chrono::DateTime;
+        use yaroc_common::punch::{LoggedPunch, SiPunch};
+
+        use super::logs::PunchCsvRow;
+
+        let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
+        let punch = SiPunch::new_send_last_record(1715004, 47, time, 2);
+        let logged = LoggedPunch::new(time, punch.raw);
+
+        let stream = MockSerialStream::new(encode_responses(&[
+            UsbResponse::PunchLog(logged),
+            UsbResponse::Ok,
+        ]));
+        let mut client = UsbDeviceClient::new(stream);
+        let mut out = Vec::new();
+
+        execute_command(
+            &mut client,
+            Command::DumpLogs {
+                log_type: LogType::Punches,
+            },
+            &mut out,
+        )
+        .unwrap();
+
+        let csv_out = String::from_utf8(out).unwrap();
+        let lines: Vec<&str> = csv_out.trim().lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0], PunchCsvRow::HEADER);
+        assert!(lines[1].starts_with("1715004,47,"));
     }
 }
