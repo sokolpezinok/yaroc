@@ -13,21 +13,12 @@ fn payload_path(env_var: &str, max_len: u64) -> (PathBuf, u64) {
         panic!("{env_var} must be set when building with --features embed-payloads")
     });
     let path = PathBuf::from(raw);
-    let canonical = fs::canonicalize(&path).unwrap_or_else(|err| {
-        panic!(
-            "Failed to resolve {env_var} ({}): {err}",
-            path.display()
-        )
-    });
+    let canonical = fs::canonicalize(&path)
+        .unwrap_or_else(|err| panic!("Failed to resolve {env_var} ({}): {err}", path.display()));
     println!("cargo:rerun-if-changed={}", canonical.display());
 
     let len = fs::metadata(&canonical)
-        .unwrap_or_else(|err| {
-            panic!(
-                "Failed to stat {env_var} ({}): {err}",
-                canonical.display()
-            )
-        })
+        .unwrap_or_else(|err| panic!("Failed to stat {env_var} ({}): {err}", canonical.display()))
         .len();
     assert!(len > 0, "{env_var} ({}) is empty", canonical.display());
     assert!(

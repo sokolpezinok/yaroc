@@ -245,16 +245,14 @@ unsafe fn update_uicr() -> bool {
 fn error_blink() -> ! {
     let p1 = nrf_pac::P1;
     loop {
-        p1.outset()
-            .write_value(Outset(LED_GREEN_MASK | LED_BLUE_MASK));
+        p1.outset().write_value(Outset(LED_GREEN_MASK | LED_BLUE_MASK));
         let mut i = 0u32;
         while i < 400_000 {
             nop();
             i += 1;
         }
         pet_wdt();
-        p1.outclr()
-            .write_value(Outclr(LED_GREEN_MASK | LED_BLUE_MASK));
+        p1.outclr().write_value(Outclr(LED_GREEN_MASK | LED_BLUE_MASK));
         i = 0;
         while i < 400_000 {
             nop();
@@ -341,9 +339,7 @@ unsafe fn flash_and_reset(
 
     // Leave NVMC in read-only mode, turn off LEDs, and reset.
     nrf_pac::NVMC.config().write(|w| w.set_wen(Wen::Ren));
-    nrf_pac::P1
-        .outclr()
-        .write_value(Outclr(LED_GREEN_MASK | LED_BLUE_MASK));
+    nrf_pac::P1.outclr().write_value(Outclr(LED_GREEN_MASK | LED_BLUE_MASK));
     dsb();
     isb();
 
