@@ -18,6 +18,7 @@ const MAX_FORCE_REATTACH_RATE_LIMIT: Duration = Duration::from_secs(45 * 60);
 
 pub static MQTT_CONNECTION_STATUS: Watch<RawMutex, bool, 1> = Watch::new();
 pub static CELLULAR_CONNECTION_STATUS: Watch<RawMutex, bool, 1> = Watch::new();
+pub static CONNECTION_STATE: Watch<RawMutex, ConnectionState, 1> = Watch::new();
 
 /// Explicit state of the cellular and MQTT connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -158,6 +159,14 @@ impl<M: AtUartTrait> ConnectionSupervisor<M> {
         let mqtt_connected = state.is_mqtt_connected();
         let cellular_connected = state.is_cellular_connected();
         self.state = state;
+        CONNECTION_STATE.sender().send_if_modified(|cur| {
+            if cur.is_some_and(|v| v == state) {
+                false
+            } else {
+                *cur = Some(state);
+                true
+            }
+        });
         MQTT_CONNECTION_STATUS.sender().send_if_modified(|cur| {
             if cur.is_some_and(|v| v == mqtt_connected) {
                 false
@@ -592,5 +601,15 @@ mod tests {
         assert_eq!(supervisor.state(), ConnectionState::ConnectingMqtt);
         assert!(!supervisor.is_connected());
         assert!(supervisor.state().is_connecting());
+    }
+
+    #[test]
+    fn test_update_status_publishes_connection_state() {
+        let mut supervisor = ConnectionSupervisor::<FakeModem>::new();
+        supervisor.update_status(ConnectionState::ConnectingMqtt);
+        assert_eq!(
+            CONNECTION_STATE.try_get(),
+            Some(ConnectionState::ConnectingMqtt)
+        );
     }
 }

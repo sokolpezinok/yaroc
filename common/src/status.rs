@@ -21,6 +21,7 @@ pub struct BatteryInfo {
     pub mv: u16,
 }
 pub static BATTERY: Watch<RawMutex, BatteryInfo, 1> = Watch::new();
+pub static SIGNAL_INFO: Watch<RawMutex, CellSignalInfo, 1> = Watch::new();
 
 const OCV_MV: [u16; 11] = [
     4190, 4050, 3990, 3890, 3800, 3720, 3630, 3530, 3420, 3300, 3100,
@@ -47,7 +48,7 @@ pub fn voltage_to_percent(mv: u16) -> u8 {
 }
 
 /// Cell network type
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CellNetworkType {
     #[default]
     Unknown,
@@ -84,7 +85,7 @@ impl From<proto::CellNetworkType> for CellNetworkType {
     }
 }
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CellSignalInfo {
     pub network_type: CellNetworkType,
     /// RSRP in dBm

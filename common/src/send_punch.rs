@@ -5,6 +5,7 @@ use defmt::{error, info, warn};
 use embassy_executor::Spawner;
 use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex;
+use embassy_sync::watch::Watch;
 use embassy_time::Duration;
 use femtopb::{Message, repeated};
 use heapless::{String, Vec};
@@ -39,6 +40,18 @@ pub enum SendPunchCommand {
 
 /// A channel for sending `Command`s to the `send_punch_event_handler`.
 pub static COMMAND_CHANNEL: Channel<RawMutex, SendPunchCommand, 10> = Channel::new();
+
+/// Latest modem firmware version returned by the modem on setup or reconfiguration.
+pub static MODEM_FIRMWARE: Watch<RawMutex, String<40>, 1> = Watch::new();
+
+/// Publishes the modem firmware version, trimming whitespace and truncating on a UTF-8 boundary.
+pub(crate) fn publish_modem_firmware(fw: &str) {
+    let trimmed = fw.trim();
+    let end = trimmed.floor_char_boundary(40);
+    if let Ok(s) = String::try_from(&trimmed[..end]) {
+        MODEM_FIRMWARE.sender().send(s);
+    }
+}
 
 /// A handler for sending punches and other data to the server.
 ///
@@ -270,6 +283,7 @@ impl<M: Modem + 'static, F: Flash + 'static> SendPunch<M, F> {
     pub async fn setup(&mut self) -> crate::Result<()> {
         self.modem.turn_on().await?;
         let firmware = self.modem_manager.configure(&mut self.modem).await?;
+        publish_modem_firmware(firmware.as_str());
         info!("Modem firmware version: {}", firmware);
 
         let _ = self.ensure_connected().await;
@@ -284,7 +298,9 @@ impl<M: Modem + 'static, F: Flash + 'static> SendPunch<M, F> {
         modem_config: ModemConfig,
     ) -> crate::Result<String<AT_RESPONSE_SIZE>> {
         self.modem_manager.update_config(modem_config);
-        self.modem_manager.configure(&mut self.modem).await
+        let firmware = self.modem_manager.configure(&mut self.modem).await?;
+        publish_modem_firmware(firmware.as_str());
+        Ok(firmware)
     }
 
     /// Configures the MQTT client
@@ -590,5 +606,13 @@ mod tests {
             send_punch.connection_supervisor.state(),
             ConnectionState::MqttConnected
         );
+    }
+
+    #[test]
+    fn test_publish_modem_firmware_truncates_long_string() {
+        publish_modem_firmware("BG77LAR02A04_01.016.01.016_EXTRA_LONG_SUFFIX_12345");
+        let fw = MODEM_FIRMWARE.try_get().unwrap();
+        assert_eq!(fw.len(), 40);
+        assert!(fw.starts_with("BG77LAR02A04_01.016.01.016"));
     }
 }

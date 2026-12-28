@@ -5,7 +5,10 @@ use crate::{
     at::uart::AtUartTrait,
     bg77::modem_manager::{ACTIVATION_TIMEOUT, RegistrationError},
     error::Error,
-    status::{BATTERY, BatteryInfo, CellNetworkType, CellSignalInfo, MiniCallHome, TEMPERATURE},
+    status::{
+        BATTERY, BatteryInfo, CellNetworkType, CellSignalInfo, MiniCallHome, SIGNAL_INFO,
+        TEMPERATURE,
+    },
 };
 use chrono::{DateTime, FixedOffset, TimeDelta};
 #[cfg(feature = "defmt")]
@@ -204,6 +207,7 @@ impl<M: AtUartTrait> SystemInfo<M> {
             mini_call_home.set_battery_info(mv);
         }
         if let Ok(signal_info) = Self::signal_info(bg77).await {
+            SIGNAL_INFO.sender().send(signal_info);
             mini_call_home.set_signal_info(signal_info);
         }
 
@@ -238,6 +242,7 @@ mod test {
 
         let mch = block_on(system_info.mini_call_home(&mut bg77));
         let signal_info = mch.signal_info.unwrap();
+        assert_eq!(SIGNAL_INFO.try_get(), mch.signal_info);
         assert_eq!(signal_info.network_type, CellNetworkType::NbIotEcl1);
         assert_eq!(signal_info.rsrp_dbm, -134);
         assert_eq!(signal_info.snr_cb, -130);
