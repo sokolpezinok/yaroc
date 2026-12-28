@@ -1,0 +1,68 @@
+# cargo-rail configuration
+# Documentation: https://github.com/loadingalias/cargo-rail
+
+# Targets for multi-platform validation (runs `cargo metadata --filter-platform <target>` per target)
+targets = [
+  # Tier 1 (Guaranteed)
+  "aarch64-apple-darwin",
+  "aarch64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+  "x86_64-unknown-linux-gnu",
+  # Other
+  "arm-unknown-linux-gnueabihf",
+  "armv7-unknown-linux-gnueabihf",
+  "thumbv7em-none-eabihf",
+]
+
+[unify]
+include_paths = true
+include_renamed = false
+
+strict_version_compat = true
+exact_pin_handling = "warn"
+major_version_conflict = "warn"  # warn = skip, bump = force highest
+
+msrv = true
+msrv_source = "max"  # deps | workspace | max
+enforce_msrv_inheritance = true  # Ensure members inherit workspace rust-version
+
+detect_unused = true
+remove_unused = true  # requires detect_unused = true
+
+prune_dead_features = true
+preserve_features = []  # glob patterns to keep from pruning
+detect_undeclared_features = true
+fix_undeclared_features = true  # requires detect_undeclared_features = true
+skip_undeclared_patterns = [
+  "default",
+  "std",
+  "alloc",
+  "*_backend",
+  "*_impl",
+  "defmt",
+  "nrf",
+]
+
+exclude = []
+include = []
+max_backups = 3
+
+
+[change-detection]
+infrastructure = [
+  ".github/**",
+  "scripts/**",
+  "justfile",
+  "Justfile",
+  "Makefile",
+  "makefile",
+  "GNUmakefile",
+  "*.sh",
+  "Taskfile.yml",
+  "Taskfile.yaml",
+  ".pre-commit-config.yaml",
+  "deny.toml",
+  "cliff.toml",
+  "release.toml",
+  "release-plz.toml",
+]
