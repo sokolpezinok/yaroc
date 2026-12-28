@@ -19,7 +19,7 @@ use logs::{dump_logged_at_response_logs, write_mch_logs_to_csv, write_punch_logs
 pub use transport::SetTimeout;
 
 use crate::config::Config;
-use yaroc_common::status::{CellNetworkType, SignalStrength, voltage_to_percent};
+use yaroc_common::status::{SignalStrength, voltage_to_percent};
 use yaroc_common::usb::{NodeConnectionState, NodeInfo};
 
 const SIGNAL_STICKS: [&str; 5] = ["▁▁▁▁", "▂▁▁▁", "▂▄▁▁", "▂▄▆▁", "▂▄▆█"];
@@ -64,29 +64,6 @@ fn format_connection_state(state: NodeConnectionState) -> &'static str {
     }
 }
 
-fn format_network_type(network_type: CellNetworkType) -> &'static str {
-    match network_type {
-        CellNetworkType::NbIotEcl0 => "NB-IoT ECL0",
-        CellNetworkType::NbIotEcl1 => "NB-IoT ECL1",
-        CellNetworkType::NbIotEcl2 => "NB-IoT ECL2",
-        CellNetworkType::LteM => "LTE-M",
-        CellNetworkType::Umts => "UMTS",
-        CellNetworkType::Lte => "LTE",
-        CellNetworkType::Nr5g => "5G",
-        CellNetworkType::Unknown => "Unknown",
-    }
-}
-
-fn format_signal_strength(strength: SignalStrength) -> &'static str {
-    match strength {
-        SignalStrength::Disconnected => "Disconnected",
-        SignalStrength::Weak => "Weak",
-        SignalStrength::Fair => "Fair",
-        SignalStrength::Good => "Good",
-        SignalStrength::Excellent => "Excellent",
-    }
-}
-
 /// Formats a [`NodeInfo`] snapshot for human-readable terminal display.
 pub fn format_node_info(info: &NodeInfo) -> String {
     use std::fmt::Write as _;
@@ -106,16 +83,14 @@ pub fn format_node_info(info: &NodeInfo) -> String {
                 SignalStrength::Disconnected
             };
             let sticks = SIGNAL_STICKS[strength as usize];
-            let label = format_signal_strength(strength);
-            let network = format_network_type(signal.network_type);
             let snr = format_deci(signal.snr_cb);
             let cell = match signal.cellid {
                 Some(id) => format!(", cell {id:X}"),
                 None => String::new(),
             };
             format!(
-                "{sticks} {label} ({network}, RSRP {} dBm, SNR {snr} dB{cell})",
-                signal.rsrp_dbm
+                "{sticks} {strength} ({}, RSRP {} dBm, SNR {snr} dB{cell})",
+                signal.network_type, signal.rsrp_dbm
             )
         }
         None => format!(
@@ -480,7 +455,7 @@ mod tests {
 
     #[test]
     fn test_execute_command_node_info_connected() {
-        use yaroc_common::status::CellSignalInfo;
+        use yaroc_common::status::{CellNetworkType, CellSignalInfo};
 
         let info = NodeInfo {
             mac_address: HString::try_from("a1b2c3d4e5f6").unwrap(),
@@ -520,7 +495,7 @@ mod tests {
 
     #[test]
     fn test_execute_command_node_info_disconnected_and_negative_values() {
-        use yaroc_common::status::CellSignalInfo;
+        use yaroc_common::status::{CellNetworkType, CellSignalInfo};
 
         let info = NodeInfo {
             mac_address: HString::try_from("a1b2c3d4e5f6").unwrap(),

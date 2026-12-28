@@ -70,6 +70,22 @@ pub enum CellNetworkType {
     Nr5g,
 }
 
+impl core::fmt::Display for CellNetworkType {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let label = match self {
+            CellNetworkType::NbIotEcl0 => "NB-IoT ECL0",
+            CellNetworkType::NbIotEcl1 => "NB-IoT ECL1",
+            CellNetworkType::NbIotEcl2 => "NB-IoT ECL2",
+            CellNetworkType::LteM => "LTE-M",
+            CellNetworkType::Umts => "UMTS",
+            CellNetworkType::Lte => "LTE",
+            CellNetworkType::Nr5g => "5G",
+            CellNetworkType::Unknown => "Unknown",
+        };
+        f.write_str(label)
+    }
+}
+
 impl From<proto::CellNetworkType> for CellNetworkType {
     fn from(value: proto::CellNetworkType) -> Self {
         match value {
@@ -109,6 +125,19 @@ pub enum SignalStrength {
     Good = 3,
     /// Excellent signal
     Excellent = 4,
+}
+
+impl core::fmt::Display for SignalStrength {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let label = match self {
+            SignalStrength::Disconnected => "Disconnected",
+            SignalStrength::Weak => "Weak",
+            SignalStrength::Fair => "Fair",
+            SignalStrength::Good => "Good",
+            SignalStrength::Excellent => "Excellent",
+        };
+        f.write_str(label)
+    }
 }
 
 impl CellSignalInfo {
@@ -173,17 +202,7 @@ impl defmt::Format for CellSignalInfo {
         defmt::write!(fmt, "RSRP {}", self.rsrp_dbm);
         let (sign, whole, frac) = Self::format_snr(self.snr_cb);
         defmt::write!(fmt, " SNR {}{}.{}", sign, whole, frac);
-        let network_type = match self.network_type {
-            CellNetworkType::NbIotEcl0 => "NB ECL0",
-            CellNetworkType::NbIotEcl1 => "NB ECL1",
-            CellNetworkType::NbIotEcl2 => "NB ECL2",
-            CellNetworkType::LteM => "LTE-M",
-            CellNetworkType::Umts => "UMTS",
-            CellNetworkType::Lte => "LTE",
-            CellNetworkType::Nr5g => "5G",
-            _ => "",
-        };
-        defmt::write!(fmt, " {}", network_type);
+        defmt::write!(fmt, " {}", defmt::Display2Format(&self.network_type));
         if let Some(cellid) = self.cellid {
             defmt::write!(fmt, ", cell {:X}", cellid);
         }
