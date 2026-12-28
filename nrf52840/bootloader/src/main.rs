@@ -16,11 +16,12 @@ use embassy_nrf::usb::vbus_detect::HardwareVbusDetect;
 use embassy_nrf::usb::{self, Driver};
 use embassy_nrf::{Peri, bind_interrupts, peripherals, wdt};
 use embassy_sync::blocking_mutex::Mutex;
-use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+use embassy_sync::blocking_mutex::raw::{NoopRawMutex, ThreadModeRawMutex};
+use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Timer};
 use embassy_usb::Builder;
 use embassy_usb_dfu::consts::DfuAttributes;
-use embassy_usb_dfu::{ResetImmediate, new_state, usb_dfu};
+use embassy_usb_dfu::{Reset, new_state, usb_dfu};
 use static_cell::StaticCell;
 
 use {defmt_rtt as _, panic_probe as _};
@@ -80,6 +81,15 @@ type FlashMutex = Mutex<NoopRawMutex, RefCell<WatchdogFlash<Nvmc<'static>>>>;
 
 static FLASH: StaticCell<FlashMutex> = StaticCell::new();
 static EXECUTOR: StaticCell<embassy_executor::Executor> = StaticCell::new();
+static RESET_SIGNAL: Signal<ThreadModeRawMutex, ()> = Signal::new();
+
+struct ResetDelayed;
+
+impl Reset for ResetDelayed {
+    fn sys_reset(&self) {
+        RESET_SIGNAL.signal(());
+    }
+}
 
 unsafe extern "C" {
     static __bootloader_active_start: u32;
@@ -129,6 +139,7 @@ fn main() -> ! {
         let executor = EXECUTOR.init(embassy_executor::Executor::new());
         executor.run(|spawner| {
             spawner.spawn(watchdog_task(wdt_handle).unwrap());
+            spawner.spawn(reset_task().unwrap());
             spawner.spawn(dfu_task(p.USBD, flash).unwrap());
         });
     }
@@ -152,6 +163,13 @@ async fn watchdog_task(mut wdt: wdt::WatchdogHandle) -> ! {
 }
 
 #[embassy_executor::task]
+async fn reset_task() -> ! {
+    RESET_SIGNAL.wait().await;
+    Timer::after(Duration::from_millis(100)).await;
+    cortex_m::peripheral::SCB::sys_reset();
+}
+
+#[embassy_executor::task]
 async fn dfu_task(usbd: Peri<'static, peripherals::USBD>, flash: &'static FlashMutex) -> ! {
     let updater_config = FirmwareUpdaterConfig::from_linkerfile_blocking(flash, flash);
     let mut magic_buf = AlignedBuffer([0; 4]);
@@ -170,7 +188,7 @@ async fn dfu_task(usbd: Peri<'static, peripherals::USBD>, flash: &'static FlashM
     let mut dfu_state = new_state::<_, _, _, PAGE_SIZE>(
         updater,
         DfuAttributes::CAN_DOWNLOAD | DfuAttributes::WILL_DETACH,
-        ResetImmediate,
+        ResetDelayed,
     );
 
     let mut builder = Builder::new(
