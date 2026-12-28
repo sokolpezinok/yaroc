@@ -102,13 +102,13 @@ unsafe fn erase_page(page_addr: usize) {
     let nvmc = nrf_pac::NVMC;
     wait_nvmc_ready();
     nvmc.config().write(|w| w.set_wen(Wen::Een));
-    isb();
     dsb();
+    isb();
     nvmc.erasepage().write_value(page_addr as u32);
     wait_nvmc_ready();
     nvmc.config().write(|w| w.set_wen(Wen::Ren));
-    isb();
     dsb();
+    isb();
     pet_wdt();
 }
 
@@ -130,8 +130,8 @@ unsafe fn flash_region(src: *const u8, len: usize, dst: usize) {
     let nvmc = nrf_pac::NVMC;
     wait_nvmc_ready();
     nvmc.config().write(|w| w.set_wen(Wen::Wen));
-    isb();
     dsb();
+    isb();
 
     let mut offset = 0usize;
     let mut words_written = 0usize;
@@ -157,8 +157,8 @@ unsafe fn flash_region(src: *const u8, len: usize, dst: usize) {
     }
 
     nvmc.config().write(|w| w.set_wen(Wen::Ren));
-    isb();
     dsb();
+    isb();
     wait_nvmc_ready();
 }
 
@@ -187,31 +187,31 @@ unsafe fn update_uicr() -> bool {
         return true;
     }
 
-    let mut snapshot = [0u32; UICR_WORDS];
+    let mut snapshot = [core::mem::MaybeUninit::<u32>::uninit(); UICR_WORDS];
     let mut idx = 0usize;
     while idx < UICR_WORDS {
-        snapshot[idx] = unsafe { ptr::read_volatile((UICR_BASE + idx * 4) as *const u32) };
+        snapshot[idx].write(unsafe { ptr::read_volatile((UICR_BASE + idx * 4) as *const u32) });
         idx += 1;
     }
 
-    snapshot[UICR_NRFFW0_IDX] = BOOTLOADER_ADDR as u32;
-    snapshot[UICR_NRFFW1_IDX] = MBR_PARAM_ADDR as u32;
+    snapshot[UICR_NRFFW0_IDX].write(BOOTLOADER_ADDR as u32);
+    snapshot[UICR_NRFFW1_IDX].write(MBR_PARAM_ADDR as u32);
 
     let nvmc = nrf_pac::NVMC;
     wait_nvmc_ready();
     nvmc.config().write(|w| w.set_wen(Wen::Een));
-    isb();
     dsb();
+    isb();
     nvmc.eraseuicr().write(|w| w.set_eraseuicr(true));
     wait_nvmc_ready();
 
     nvmc.config().write(|w| w.set_wen(Wen::Wen));
-    isb();
     dsb();
+    isb();
 
     idx = 0;
     while idx < UICR_WORDS {
-        let word = snapshot[idx];
+        let word = unsafe { snapshot[idx].assume_init() };
         if word != 0xFFFF_FFFF {
             unsafe {
                 ptr::write_volatile((UICR_BASE + idx * 4) as *mut u32, word);
@@ -225,13 +225,20 @@ unsafe fn update_uicr() -> bool {
     }
 
     nvmc.config().write(|w| w.set_wen(Wen::Ren));
-    isb();
     dsb();
+    isb();
     wait_nvmc_ready();
 
-    let new_nrffw0 = unsafe { ptr::read_volatile((UICR_BASE + UICR_NRFFW0_IDX * 4) as *const u32) };
-    let new_nrffw1 = unsafe { ptr::read_volatile((UICR_BASE + UICR_NRFFW1_IDX * 4) as *const u32) };
-    new_nrffw0 == BOOTLOADER_ADDR as u32 && new_nrffw1 == MBR_PARAM_ADDR as u32
+    idx = 0;
+    while idx < UICR_WORDS {
+        let expected = unsafe { snapshot[idx].assume_init() };
+        let actual = unsafe { ptr::read_volatile((UICR_BASE + idx * 4) as *const u32) };
+        if actual != expected {
+            return false;
+        }
+        idx += 1;
+    }
+    true
 }
 
 #[inline(always)]
@@ -280,6 +287,10 @@ unsafe fn flash_and_reset(
     app_len: usize,
 ) -> ! {
     pet_wdt();
+
+    if sd_len == 0 && bl_len == 0 && app_len == 0 {
+        error_blink();
+    }
 
     // 1. S140 v7.3.0 -> 0x0000_0000
     if sd_len > 0 {
