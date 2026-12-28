@@ -2,6 +2,7 @@
 #![no_main]
 
 use core::cell::RefCell;
+use core::mem::MaybeUninit;
 
 use defmt::info;
 use embassy_boot::{
@@ -32,10 +33,14 @@ pub static BOOTLOADER_START: u32 = 0x000F_7000;
 
 const WDT_TIMEOUT_SECS: u32 = 15;
 const WDT_PET_INTERVAL: Duration = Duration::from_secs(WDT_TIMEOUT_SECS as u64 / 3);
-const DBL_RESET_MAGIC: u8 = 0x57;
+const DBL_RESET_MAGIC: u32 = 0x5A11_DF00;
 /// Loop iterations for a ~500 ms double-click window at the default 64 MHz HFINT clock
 /// (`cortex_m::asm::delay` takes ~3 cycles per iteration on Cortex-M4).
 const DBL_RESET_DELAY_ITERS: u32 = (64_000 * 500) / 3;
+
+/// Retained across nRF52840 pin resets (unlike `POWER.GPREGRET`, which is cleared on pin reset).
+#[unsafe(link_section = ".uninit.dbl_reset")]
+static mut DBL_RESET_RAM: MaybeUninit<u32> = MaybeUninit::uninit();
 
 fn wdt_config() -> wdt::Config {
     let mut config = wdt::Config::default();
@@ -46,7 +51,8 @@ fn wdt_config() -> wdt::Config {
 }
 
 /// Detects a quick double-tap on the hardware reset button via `POWER.RESETREAS` and
-/// `POWER.GPREGRET`.
+/// an uninitialized RAM marker (`.uninit.dbl_reset`), which is retained across nRF52840
+/// pin resets whereas `POWER.GPREGRET` is cleared.
 fn check_double_reset(already_entering_dfu: bool) -> bool {
     let power = nrf_pac::POWER;
     let resetreas = power.resetreas().read();
@@ -55,20 +61,23 @@ fn check_double_reset(already_entering_dfu: bool) -> bool {
     // the application will read `RESETREAS == 0` after boot.
     power.resetreas().write_value(resetreas);
 
-    let gpregret = power.gpregret().read().gpregret();
-    power.gpregret().write(|w| w.set_gpregret(0));
+    let marker_ptr = (&raw mut DBL_RESET_RAM).cast::<u32>();
+    // SAFETY: Single-threaded bare-metal entry before any tasks/interrupts; volatile access
+    // ensures the compiler does not optimize away writes before the delay loop.
+    let marker = unsafe { marker_ptr.read_volatile() };
+    unsafe { marker_ptr.write_volatile(0) };
 
     if already_entering_dfu || !resetreas.resetpin() {
         return false;
     }
 
-    if gpregret == DBL_RESET_MAGIC {
+    if marker == DBL_RESET_MAGIC {
         return true;
     }
 
-    power.gpregret().write(|w| w.set_gpregret(DBL_RESET_MAGIC));
+    unsafe { marker_ptr.write_volatile(DBL_RESET_MAGIC) };
     cortex_m::asm::delay(DBL_RESET_DELAY_ITERS);
-    power.gpregret().write(|w| w.set_gpregret(0));
+    unsafe { marker_ptr.write_volatile(0) };
     false
 }
 
