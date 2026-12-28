@@ -13,13 +13,15 @@ use defmt::{debug, error, info, warn};
 use log::{debug, error, info, warn};
 
 use crate::RawMutex;
+use crate::bg77::connection::{CONNECTION_STATE, ConnectionState};
 use crate::bg77::modem::Modem;
 use crate::bg77::modem_manager::ModemConfig;
 use crate::error::Error;
 use crate::flash::{Flash, FlashGuard, LoggedAtResponseIterator, MchIterator, PunchIterator};
 use crate::mqtt::MqttConfig;
 use crate::punch::LoggedPunch;
-use crate::send_punch::{DeviceConfig, SendPunch};
+use crate::send_punch::{DeviceConfig, MODEM_FIRMWARE, SendPunch};
+use crate::status::{BATTERY, CellSignalInfo, SIGNAL_INFO, TEMPERATURE};
 
 #[cfg(feature = "nrf")]
 /// Type alias for the USB driver.
@@ -27,6 +29,65 @@ pub type UsbDriver = Driver<'static, &'static SoftwareVbusDetect>;
 
 /// Protocol version for USB handshake.
 pub const PROTOCOL_VERSION: u32 = 0;
+
+/// Wire-friendly summary of the device's cellular and MQTT connection state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum NodeConnectionState {
+    #[default]
+    Disconnected,
+    ConnectingCellular,
+    CellularRegistrationFailed,
+    ConnectingMqtt,
+    TcpError,
+    ConnectError,
+    MqttConnected,
+}
+
+impl From<ConnectionState> for NodeConnectionState {
+    fn from(state: ConnectionState) -> Self {
+        match state {
+            ConnectionState::Disconnected => Self::Disconnected,
+            ConnectionState::ConnectingCellular => Self::ConnectingCellular,
+            ConnectionState::CellularRegistrationFailed => Self::CellularRegistrationFailed,
+            ConnectionState::ConnectingMqtt => Self::ConnectingMqtt,
+            ConnectionState::TcpError(_) => Self::TcpError,
+            ConnectionState::ConnectError(_) => Self::ConnectError,
+            ConnectionState::MqttConnected => Self::MqttConnected,
+        }
+    }
+}
+
+/// Non-blocking snapshot of node identity, connectivity, signal quality, and health.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeInfo {
+    pub mac_address: String<12>,
+    pub firmware_version: String<24>,
+    pub modem_firmware: Option<String<40>>,
+    pub connection_state: NodeConnectionState,
+    pub signal_info: Option<CellSignalInfo>,
+    pub batt_mv: Option<u16>,
+    /// CPU temperature in tenths of a degree Celsius.
+    pub cpu_temperature_dc: Option<i16>,
+    pub uptime_secs: u64,
+}
+
+/// Converts a temperature in degrees Celsius to tenths of a degree Celsius, returning `None`
+/// for non-finite or out-of-range values.
+fn temp_c_to_deci_c(temp: f32) -> Option<i16> {
+    if !temp.is_finite() {
+        return None;
+    }
+    let scaled = temp * 10.0;
+    let rounded = if scaled >= 0.0 {
+        scaled + 0.5
+    } else {
+        scaled - 0.5
+    };
+    if rounded < f32::from(i16::MIN) || rounded > f32::from(i16::MAX) {
+        return None;
+    }
+    Some(rounded as i16)
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 /// Commands that can be sent over USB.
@@ -49,6 +110,8 @@ pub enum UsbCommand {
     GetLoggedAtResponseLogs,
     /// Get Punch logs.
     GetPunchLogs,
+    /// Get a non-blocking snapshot of node identity, connection status, and health.
+    GetNodeInfo,
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -73,6 +136,8 @@ pub enum UsbResponse {
     LoggedAtResponseLog(Vec<u8, 384>),
     /// Punch log.
     PunchLog(LoggedPunch),
+    /// Non-blocking snapshot of node identity, connection status, and health.
+    NodeInfo(NodeInfo),
 }
 
 /// Abstraction over the CDC ACM class.
@@ -166,6 +231,8 @@ pub struct SendPunchUsb<T: CdcAcm, M: Modem + 'static, F: Flash + 'static> {
     reader: UsbPacketReader<T>,
     send_punch_mutex: &'static Mutex<RawMutex, Option<SendPunch<M, F>>>,
     flash_mutex: &'static Mutex<RawMutex, Option<F>>,
+    mac_address: String<12>,
+    firmware_version: String<24>,
 }
 
 impl<T: CdcAcm, M: Modem + 'static, F: Flash + 'static> SendPunchUsb<T, M, F> {
@@ -174,11 +241,17 @@ impl<T: CdcAcm, M: Modem + 'static, F: Flash + 'static> SendPunchUsb<T, M, F> {
         class: T,
         send_punch_mutex: &'static Mutex<RawMutex, Option<SendPunch<M, F>>>,
         flash_mutex: &'static Mutex<RawMutex, Option<F>>,
+        mac_address: String<12>,
+        firmware_version: &str,
     ) -> Self {
+        let end = firmware_version.floor_char_boundary(24);
+        let firmware_version = String::try_from(&firmware_version[..end]).unwrap_or_default();
         Self {
             reader: UsbPacketReader::new(class),
             send_punch_mutex,
             flash_mutex,
+            mac_address,
+            firmware_version,
         }
     }
 
@@ -330,6 +403,20 @@ impl<T: CdcAcm, M: Modem + 'static, F: Flash + 'static> SendPunchUsb<T, M, F> {
                     }
                 }
                 self.write_response(UsbResponse::Ok).await?;
+            }
+            UsbCommand::GetNodeInfo => {
+                info!("Request for node info");
+                let info = NodeInfo {
+                    mac_address: self.mac_address.clone(),
+                    firmware_version: self.firmware_version.clone(),
+                    modem_firmware: MODEM_FIRMWARE.try_get(),
+                    connection_state: CONNECTION_STATE.try_get().unwrap_or_default().into(),
+                    signal_info: SIGNAL_INFO.try_get(),
+                    batt_mv: BATTERY.try_get().map(|b| b.mv),
+                    cpu_temperature_dc: TEMPERATURE.try_get().and_then(temp_c_to_deci_c),
+                    uptime_secs: embassy_time::Instant::now().as_secs(),
+                };
+                self.write_response(UsbResponse::NodeInfo(info)).await?;
             }
         }
         Ok(())
@@ -512,5 +599,82 @@ mod tests {
         let bytes = to_vec::<_, 64>(&response).unwrap();
         let decoded: UsbResponse = from_bytes(bytes.as_slice()).unwrap();
         assert_eq!(decoded, UsbResponse::PunchLog(logged_punch));
+    }
+
+    #[test]
+    fn test_node_info_serialization() {
+        use crate::status::CellNetworkType;
+
+        let command = UsbCommand::GetNodeInfo;
+        let bytes = to_vec::<_, 8>(&command).unwrap();
+        let decoded: UsbCommand = from_bytes(bytes.as_slice()).unwrap();
+        assert_matches!(decoded, UsbCommand::GetNodeInfo);
+
+        let info = NodeInfo {
+            mac_address: String::try_from("a1b2c3d4e5f6").unwrap(),
+            firmware_version: String::try_from("0.2.0-beta.1").unwrap(),
+            modem_firmware: Some(String::try_from("BG77LAR02A04_01.016.01.016").unwrap()),
+            connection_state: NodeConnectionState::MqttConnected,
+            signal_info: Some(CellSignalInfo {
+                network_type: CellNetworkType::LteM,
+                rsrp_dbm: -95,
+                snr_cb: 38,
+                cellid: Some(0x2EF46),
+            }),
+            batt_mv: Some(3920),
+            cpu_temperature_dc: Some(285),
+            uptime_secs: 5025,
+        };
+        let response = UsbResponse::NodeInfo(info);
+        let bytes = to_vec::<_, 448>(&response).unwrap();
+        assert!(bytes.len() <= 448);
+        let decoded: UsbResponse = from_bytes(bytes.as_slice()).unwrap();
+        assert_eq!(decoded, response);
+    }
+
+    #[test]
+    fn test_temp_c_to_deci_c() {
+        assert_eq!(temp_c_to_deci_c(28.5), Some(285));
+        assert_eq!(temp_c_to_deci_c(-0.5), Some(-5));
+        assert_eq!(temp_c_to_deci_c(0.0), Some(0));
+        assert_eq!(temp_c_to_deci_c(f32::NAN), None);
+        assert_eq!(temp_c_to_deci_c(f32::INFINITY), None);
+        assert_eq!(temp_c_to_deci_c(10_000.0), None);
+    }
+
+    #[test]
+    fn test_node_connection_state_conversion() {
+        use crate::bg77::mqtt::{ConnectError, TcpError};
+
+        assert_eq!(
+            NodeConnectionState::from(ConnectionState::Disconnected),
+            NodeConnectionState::Disconnected
+        );
+        assert_eq!(
+            NodeConnectionState::from(ConnectionState::ConnectingCellular),
+            NodeConnectionState::ConnectingCellular
+        );
+        assert_eq!(
+            NodeConnectionState::from(ConnectionState::CellularRegistrationFailed),
+            NodeConnectionState::CellularRegistrationFailed
+        );
+        assert_eq!(
+            NodeConnectionState::from(ConnectionState::ConnectingMqtt),
+            NodeConnectionState::ConnectingMqtt
+        );
+        assert_eq!(
+            NodeConnectionState::from(ConnectionState::TcpError(TcpError::NetworkDisconnected)),
+            NodeConnectionState::TcpError
+        );
+        assert_eq!(
+            NodeConnectionState::from(ConnectionState::ConnectError(
+                ConnectError::BadUsernameOrPassword
+            )),
+            NodeConnectionState::ConnectError
+        );
+        assert_eq!(
+            NodeConnectionState::from(ConnectionState::MqttConnected),
+            NodeConnectionState::MqttConnected
+        );
     }
 }
