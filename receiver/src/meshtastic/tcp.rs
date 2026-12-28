@@ -1,7 +1,7 @@
 use futures::{Stream, StreamExt};
 use log::{error, info};
+use meshtastic::api::StreamHandle;
 use meshtastic::protobufs::ServiceEnvelope;
-use meshtastic::utils::stream;
 use std::time::Duration;
 
 use super::connection::MeshtasticConnection;
@@ -11,7 +11,10 @@ async fn connect(
     host: &str,
     timeout: Duration,
 ) -> Result<MeshtasticConnection, Box<dyn std::error::Error + Send + Sync>> {
-    let tcp_stream = stream::build_tcp_stream(host.to_owned()).await?;
+    let tcp_stream = tokio::time::timeout(timeout, tokio::net::TcpStream::connect(host))
+        .await
+        .map_err(|_| "connection timed out")??;
+    let tcp_stream = StreamHandle::from_stream(tcp_stream);
     let connection =
         MeshtasticConnection::connect_stream(tcp_stream, timeout, host.to_owned()).await?;
     info!(

@@ -52,7 +52,8 @@ impl MeshtasticConnection {
                 device_name,
             })
         })
-        .await?
+        .await
+        .map_err(|_| "handshake timed out")?
     }
 
     /// Waits for the next mesh packet from the device, or returns `None` if disconnected.
@@ -222,5 +223,21 @@ mod tests {
         )
         .await;
         assert!(res.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_meshtastic_connection_handshake_timeout() {
+        let (client_stream, _server_stream) = tokio::io::duplex(1024);
+
+        let stream_handle = StreamHandle::from_stream(client_stream);
+        let err = MeshtasticConnection::connect_stream(
+            stream_handle,
+            Duration::from_secs(2),
+            "test".to_owned(),
+        )
+        .await
+        .err()
+        .expect("Expected handshake timeout error");
+        assert_eq!(err.to_string(), "handshake timed out");
     }
 }
