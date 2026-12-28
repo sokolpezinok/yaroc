@@ -27,7 +27,7 @@ use {defmt_rtt as _, panic_probe as _};
 
 #[used]
 #[unsafe(link_section = ".uicr_bootloader_start_address")]
-pub static BOOTLOADER_START: u32 = 0x000F_4000;
+pub static BOOTLOADER_START: u32 = 0x000F_7000;
 
 const WDT_TIMEOUT_SECS: u32 = 15;
 const WDT_PET_INTERVAL: Duration = Duration::from_secs(WDT_TIMEOUT_SECS as u64 / 3);

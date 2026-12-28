@@ -2,11 +2,11 @@ MEMORY
 {
   /* NOTE 1 K = 1 KiBi = 1024 bytes */
   /* NRF52840 with Softdevice S140 7.3.0 */
-  /* Bootloader resides in the upper 48K of flash (leaving last 8K for MBR params/settings) */
-  FLASH                             : ORIGIN = 0x000F4000, LENGTH = 40K
-  BOOTLOADER_STATE                  : ORIGIN = 0x000B2000, LENGTH = 8K
-  ACTIVE                            : ORIGIN = 0x00027000, LENGTH = 276K
-  DFU                               : ORIGIN = 0x0006C000, LENGTH = 280K
+  /* Bootloader resides in the upper 36K of flash (leaving last 4K for MBR params) */
+  FLASH                             : ORIGIN = 0x000F7000, LENGTH = 32K
+  BOOTLOADER_STATE                  : ORIGIN = 0x000C4000, LENGTH = 4K
+  ACTIVE                            : ORIGIN = 0x00027000, LENGTH = 312K
+  DFU                               : ORIGIN = 0x00075000, LENGTH = 316K
   UICR_BOOTLOADER                   : ORIGIN = 0x10001014, LENGTH = 0x00000004
   /* First 8 bytes of RAM are reserved for the Nordic SoftDevice MBR interrupt forwarding */
   RAM                               : ORIGIN = 0x20000008, LENGTH = 256K - 8
