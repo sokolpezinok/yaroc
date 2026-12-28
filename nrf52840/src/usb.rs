@@ -89,13 +89,20 @@ impl Usb {
     /// Spawns the USB tasks.
     ///
     /// This spawns `usb_task()`, `usb_packet_reader_loop()`, `usb_logger_loop()`, and `dfu_detach_task()`.
-    pub fn spawn(self, spawner: Spawner, bootloader_state: BootloaderState<'static>) {
+    pub fn spawn(
+        self,
+        spawner: Spawner,
+        bootloader_state: BootloaderState<'static>,
+        mac_address: heapless::String<12>,
+    ) {
         spawner.spawn(usb_task(self.device).expect("Failed to spawn task"));
         spawner.spawn(
             usb_packet_reader_loop(SendPunchUsb::new(
                 self.class,
                 &SEND_PUNCH_MUTEX,
                 &FLASH_MUTEX,
+                mac_address,
+                crate::VERSION,
             ))
             .expect("Failed to spawn task"),
         );

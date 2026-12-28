@@ -80,7 +80,7 @@ async fn main(spawner: Spawner) {
 
     let mut mqtt_config = MqttClientConfig {
         name: format!(24; "nrf52840-{mac_address}").unwrap(),
-        mac_address,
+        mac_address: mac_address.clone(),
         ..Default::default()
     };
     info!(
@@ -111,7 +111,7 @@ async fn main(spawner: Spawner) {
         }
     };
 
-    usb.spawn(spawner, bootloader_state);
+    usb.spawn(spawner, bootloader_state, mac_address);
     spawner.spawn(
         minicallhome_loop(device_config.minicallhome_interval).expect("Failed to spawn task"),
     );
