@@ -28,7 +28,7 @@ use crate::status::{BATTERY, CellSignalInfo, SIGNAL_INFO, TEMPERATURE};
 pub type UsbDriver = Driver<'static, &'static SoftwareVbusDetect>;
 
 /// Protocol version for USB handshake.
-pub const PROTOCOL_VERSION: u32 = 0;
+pub const PROTOCOL_VERSION: u32 = 1;
 
 /// Wire-friendly summary of the device's cellular and MQTT connection state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
