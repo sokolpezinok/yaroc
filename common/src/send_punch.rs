@@ -47,6 +47,9 @@ pub static MODEM_FIRMWARE: Watch<RawMutex, String<40>, 1> = Watch::new();
 /// Publishes the modem firmware version, trimming whitespace and truncating on a UTF-8 boundary.
 pub(crate) fn publish_modem_firmware(fw: &str) {
     let trimmed = fw.trim();
+    if trimmed.is_empty() {
+        return;
+    }
     let end = trimmed.floor_char_boundary(40);
     if let Ok(s) = String::try_from(&trimmed[..end]) {
         MODEM_FIRMWARE.sender().send(s);
@@ -610,6 +613,11 @@ mod tests {
 
     #[test]
     fn test_publish_modem_firmware_truncates_long_string() {
+        let _lock = block_on(TEST_MUTEX.lock());
+        MODEM_FIRMWARE.sender().clear();
+        publish_modem_firmware("   ");
+        assert_eq!(MODEM_FIRMWARE.try_get(), None);
+
         publish_modem_firmware("BG77LAR02A04_01.016.01.016_EXTRA_LONG_SUFFIX_12345");
         let fw = MODEM_FIRMWARE.try_get().unwrap();
         assert_eq!(fw.len(), 40);

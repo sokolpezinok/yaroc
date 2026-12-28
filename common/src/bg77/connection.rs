@@ -324,6 +324,7 @@ mod tests {
 
     use crate::at::fake_modem::FakeModem;
     use crate::bg77::modem_manager::ModemConfig;
+    use crate::bg77::system_info::TEST_MUTEX;
     use crate::mqtt::MqttClientConfig;
 
     #[test]
@@ -348,6 +349,7 @@ mod tests {
 
     #[test]
     fn test_supervisor_handle_events() {
+        let _lock = block_on(TEST_MUTEX.lock());
         let mut supervisor = ConnectionSupervisor::<FakeModem>::new();
         let mut modem_manager = ModemManager::<FakeModem>::new(ModemConfig::default());
         assert_eq!(supervisor.state(), ConnectionState::Disconnected);
@@ -404,6 +406,7 @@ mod tests {
 
     #[test]
     fn test_supervisor_ensure_connected_ok() {
+        let _lock = block_on(TEST_MUTEX.lock());
         let mut supervisor = ConnectionSupervisor::<FakeModem>::new();
         let mut modem_manager = ModemManager::<FakeModem>::new(ModemConfig::default());
         let mut mqtt_client = MqttClient::<FakeModem>::new(MqttClientConfig::default(), 1);
@@ -432,6 +435,7 @@ mod tests {
 
     #[test]
     fn test_supervisor_force_reattach_rate_limiting() {
+        let _lock = block_on(TEST_MUTEX.lock());
         let mut supervisor = ConnectionSupervisor::<FakeModem>::new();
         let mut modem_manager = ModemManager::<FakeModem>::new(ModemConfig::default());
         let mut mqtt_client = MqttClient::<FakeModem>::new(MqttClientConfig::default(), 1);
@@ -462,6 +466,7 @@ mod tests {
 
     #[test]
     fn test_supervisor_force_reattach_exponential_backoff() {
+        let _lock = block_on(TEST_MUTEX.lock());
         let start = Instant::now();
         let mut supervisor = ConnectionSupervisor::<FakeModem>::new();
         let mut modem_manager = ModemManager::<FakeModem>::new(ModemConfig::default());
@@ -543,6 +548,7 @@ mod tests {
 
     #[test]
     fn test_supervisor_reconnect_rate_limiting() {
+        let _lock = block_on(TEST_MUTEX.lock());
         let mut supervisor = ConnectionSupervisor::<FakeModem>::new();
         let mut modem_manager = ModemManager::<FakeModem>::new(ModemConfig::default());
         let mut mqtt_client = MqttClient::<FakeModem>::new(MqttClientConfig::default(), 1);
@@ -558,6 +564,7 @@ mod tests {
 
     #[test]
     fn test_update_status() {
+        let _lock = block_on(TEST_MUTEX.lock());
         let mut supervisor = ConnectionSupervisor::<FakeModem>::new();
         supervisor.update_status(ConnectionState::ConnectingMqtt);
         let mut mqtt_rx = MQTT_CONNECTION_STATUS.receiver().unwrap();
@@ -577,6 +584,7 @@ mod tests {
 
     #[test]
     fn test_supervisor_ensure_connected_in_progress() {
+        let _lock = block_on(TEST_MUTEX.lock());
         let mut supervisor = ConnectionSupervisor::<FakeModem>::new();
         let mut modem_manager = ModemManager::<FakeModem>::new(ModemConfig::default());
         let mut mqtt_client = MqttClient::<FakeModem>::new(MqttClientConfig::default(), 1);
@@ -605,6 +613,7 @@ mod tests {
 
     #[test]
     fn test_update_status_publishes_connection_state() {
+        let _lock = block_on(TEST_MUTEX.lock());
         let mut supervisor = ConnectionSupervisor::<FakeModem>::new();
         supervisor.update_status(ConnectionState::ConnectingMqtt);
         assert_eq!(
