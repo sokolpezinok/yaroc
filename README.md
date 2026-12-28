@@ -35,7 +35,7 @@ Reflecting this name, the project's logo is based on the orienteering ISOM map s
 There will be a much more detailed and separate "Hardware recommendation" section later, but here is a short list of recommended setups:
 
 * **Finish Area, running `yarocd`**: [Raspberry Pi](https://rpishop.cz/) with a [Waveshare 2.66inch e-Paper Module](https://www.waveshare.com/2.66inch-e-paper-module.htm?srsltid=AfmBOoomFRnIrLDNmAqFSNwTLLluj7piMe67DC6wXiycHHUCPPDH4UsE) and a [Waveshare CP2102 USB UART Board (Type A)](https://www.waveshare.com/cp2102-usb-uart-board-type-a.htm) to display status and receive punches via USB (directly to MeOS, QuickEvent, etc.). Optionally, include a [RAK6421 Raspberry Pi HAT](https://store.rakwireless.com/products/wisblock-adapter-board-raspberry-pi-rak6421) + [RAK13300](https://store.rakwireless.com/products/rak13300-wisblock-lpwan) to listen to Meshtastic punches directly in `yarocd`.
-* **Online Controls (NB-IoT/LTE-M variant), running YAROC nRF52840 firmware**: [RAK Link.One](https://store.rakwireless.com/products/link-one-lte-m-nb-iot-lorawan-device-based-on-nrf52840-sx1262-and-bg77-arduino-ide-compatible?variant=42659406446790), EU868 variant with Unify Enclosure, and a SportIdent SRR sensor connected to the RAK19007 base board UART pins. We recommend using a hybrid LTE-M / NB-IoT SIM card if available. Currently you also need the [RAKDAP1 debug probe](https://store.rakwireless.com/products/daplink-tool), flashing over the USB port is not yet possible (but coming by the end of 2026).
+* **Online Controls (NB-IoT/LTE-M variant), running YAROC nRF52840 firmware**: [RAK Link.One](https://store.rakwireless.com/products/link-one-lte-m-nb-iot-lorawan-device-based-on-nrf52840-sx1262-and-bg77-arduino-ide-compatible?variant=42659406446790), EU868 variant with Unify Enclosure, and a SportIdent SRR sensor connected to the RAK19007 base board UART pins. We recommend using a hybrid LTE-M / NB-IoT SIM card if available. Flashing is done directly over USB (no debug probe required).
 * **Online Controls (LTE/USB Modem or NB-IoT HAT), running `send-punch`**: [Raspberry Pi](https://rpishop.cz/raspberry-pi-2b/5584-recyberry-raspberry-pi-2-model-b-1gb-ram-v11.html) with a USB modem (e.g. Huawei E3372) or a [SIM7020 NB-IoT](https://www.waveshare.com/sim7020e-nb-iot-hat.htm) modem. SportIdent USB SRR dongle in the USB port. We recommend using Raspbery Pi Model 2 (doesn't have Wi-Fi) or Model 3 (has Wi-Fi). Higher models 4 and 5 are unnecessarily power-hungry.
 * **Radio Controls (LoRa / radio), running Meshtastic**: [RAK4631 + RAK19007](https://store.rakwireless.com/products/wisblock-starter-kit?variant=41786685096134) (EU868 variant) inside a [Unify Enclosure 100x75x38mm with solar panel](https://store.rakwireless.com/products/unify-enclosure-ip65-100x75x38-solar?variant=42533523587270), with a SportIdent SRR sensor connected to the RAK19007 base board UART pins. Optionally, include a [RAK12500 GPS module](https://store.rakwireless.com/products/rak12500-wisblock-gnss-location-module) for LoRa signal testing before the competition.
 
@@ -107,21 +107,50 @@ pip install --pre yaroc
 # Installation on RAK devices
 
 ## RAK Link.One NB-IoT/LTE-M
-Setting up the device currently requires a debug probe. A simpler method to flash the firmware without a debug probe will be available by late 2026.
 
-1. Connect the [RAKDAP1 debug probe](https://store.rakwireless.com/products/daplink-tool) to the Link.One (nRF52840) MCU, following [the official docs](https://docs.rakwireless.com/product-categories/accessories/rakdap1/quickstart/). The probe is used to flash the firmware and view logs. Flashing directly over USB is not currently supported, but is in development.
+### First-time installation (no debug probe required)
+
+A factory RAK Link.One ships with the Adafruit UF2 bootloader and Nordic SoftDevice S140 v6.1.1. The one-step `.uf2` installer replaces those with SoftDevice S140 v7.3.0, the YAROC DFU bootloader, and the YAROC firmware in a single drag-and-drop step.
+
+> [!NOTE]
+> The `.uf2` installer bundles Nordic Semiconductor's SoftDevice S140 v7.3.0 binary, redistributed under Nordic's 5-clause SoftDevice license.
+
+1. Download `yaroc-nrf52840-installer-X.Y.Z.uf2` from [GitHub Releases](https://github.com/sokolpezinok/yaroc/releases).
+2. Connect the Link.One to your computer via USB and quickly **double-tap the Reset button**. A USB drive named `RAK4631` should appear.
+3. Copy `yaroc-nrf52840-installer-X.Y.Z.uf2` onto the `RAK4631` drive (and run `sync` on Linux).
+4. Wait ~10 seconds without unplugging USB: the drive unmounts, the **blue LED** stays solid on while flashing, then the LEDs turn off and the board reboots into YAROC firmware.
+
+> [!WARNING]
+> Do not unplug USB while the blue LED is solid on during first-time installation. If flashing is interrupted while updating the SoftDevice/bootloader, a debug probe is required to recover the board. If both green and blue LEDs blink rapidly, flash verification failed.
+
+5. Refer to [Send punches using RAK Wireless Link.One](#send-punches-using-rak-wireless-linkone) to configure the device's network and MQTT parameters.
+
+### Updating firmware over USB DFU
+
+Once the YAROC bootloader is installed, future firmware updates use `dfu-util`:
+
+1. Download `yaroc-nrf52840-X.Y.Z.bin` from [GitHub Releases](https://github.com/sokolpezinok/yaroc/releases).
+2. On Linux, optionally install a `udev` rule so `dfu-util` works without `sudo`:
+   ```sh
+   echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="c0de", ATTR{idProduct}=="cafe", MODE="0666"' | sudo tee /etc/udev/rules.d/70-yaroc-dfu.rules
+   sudo udevadm control --reload-rules && sudo udevadm trigger
+   ```
+3. Flash the new firmware while the device is running (it detaches into the bootloader automatically, swaps the image, and rolls back automatically on startup crash/hang):
+   ```sh
+   dfu-util -d c0de:cafe -a 0 -D yaroc-nrf52840-X.Y.Z.bin
+   ```
 
 > [!TIP]
-> **Using a Raspberry Pi Debug Probe**
-> If you do not have a RAKDAP1, you can use the Raspberry Pi Debug Probe, too. More information will be added later.
+> You can also force the board into DFU mode manually by quickly **double-tapping the Reset button** (both green and blue LEDs stay solid on). A single Reset tap exits back to the application.
 
-2. Install `probe-rs` to communicate with the debug probe. We recommend installing it using the official script:
+### Flashing and logs with a debug probe (optional)
+
+For development, viewing RTT logs, or recovering a board, connect a [RAKDAP1 debug probe](https://store.rakwireless.com/products/daplink-tool) following [the official docs](https://docs.rakwireless.com/product-categories/accessories/rakdap1/quickstart/) and install `probe-rs`:
+
+1. Install `probe-rs`:
    - **Linux**:
      ```sh
      curl --proto '=https' --tlsv1.2 -LsSf https://github.com/probe-rs/probe-rs/releases/latest/download/probe-rs-tools-installer.sh | sh
-     ```
-     On Linux, you must also configure `udev` rules to access the debug probe without root privileges:
-     ```sh
      sudo curl -L https://probe.rs/files/69-probe-rs.rules -o /etc/udev/rules.d/69-probe-rs.rules
      sudo udevadm control --reload-rules && sudo udevadm trigger
      ```
@@ -129,27 +158,19 @@ Setting up the device currently requires a debug probe. A simpler method to flas
      ```powershell
      irm https://github.com/probe-rs/probe-rs/releases/latest/download/probe-rs-tools-installer.ps1 | iex
      ```
-   Alternatively, you can install it via Cargo:
+   - Or via Cargo: `cargo install probe-rs-tools --locked`
+
+2. Download `yaroc-nrf52840-X.Y.Z.hex`, `yaroc-nrf52840-X.Y.Z.elf`, and (if needed) `yaroc-nrf52840-bootloader-X.Y.Z.hex` from [GitHub Releases](https://github.com/sokolpezinok/yaroc/releases).
+
+3. Flash the firmware (substitute `X.Y.Z` with the actual version):
    ```sh
-   cargo install probe-rs-tools --locked
+   probe-rs download --verify --binary-format hex --chip nRF52840_xxAA yaroc-nrf52840-X.Y.Z.hex
    ```
 
-3. Download the pre-compiled firmware Intel HEX format (`yaroc-nrf52840-X.Y.Z.hex`) and ELF file (`yaroc-nrf52840-X.Y.Z.elf`) from [GitHub Releases](https://github.com/sokolpezinok/yaroc/releases).
-
-> [!NOTE]
-> Substitute `0.1.2` in the commands below with the actual version.
-
-4. Flash the firmware to the device:
+4. View RTT logs from the running MCU:
    ```sh
-   probe-rs download --verify --binary-format hex --chip nRF52840_xxAA yaroc-nrf52840-0.1.2.hex
+   probe-rs attach yaroc-nrf52840-X.Y.Z.elf --chip nRF52840_xxAA
    ```
-
-5. View logs from the MCU (attach to running target):
-   ```sh
-   probe-rs attach yaroc-nrf52840-0.1.2.elf --chip nRF52840_xxAA
-   ```
-
-6. Please refer to the [Send punches using RAK Wireless Link.One](#send-punches-using-rak-wireless-linkone) section to configure the device's network and MQTT parameters.
 
 ## LoRa / Meshtastic
 > [!NOTE]
