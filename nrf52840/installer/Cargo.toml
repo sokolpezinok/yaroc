@@ -1,6 +1,6 @@
 [package]
 name = "yaroc-nrf52840-installer"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 authors = ["Lukáš Poláček <lukas@polacek.email>"]
 edition = { workspace = true }
 rust-version = { workspace = true }

@@ -3396,7 +3396,7 @@ dependencies = [
 
 [[package]]
 name = "yaroc-nrf52840"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -3425,7 +3425,7 @@ dependencies = [
 
 [[package]]
 name = "yaroc-nrf52840-bootloader"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -3447,7 +3447,7 @@ dependencies = [
 
 [[package]]
 name = "yaroc-nrf52840-installer"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
