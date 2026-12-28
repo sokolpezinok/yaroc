@@ -132,12 +132,15 @@ class Forwarder:
 
     async def _draw_status_loop(self, interval: float = 60.0):
         loop = asyncio.get_running_loop()
+        next_draw = loop.time() + interval
         while True:
+            timeout = max(0.0, next_draw - loop.time())
             try:
-                await asyncio.wait_for(self._draw_needed.wait(), timeout=interval)
+                await asyncio.wait_for(self._draw_needed.wait(), timeout=timeout)
                 self._draw_needed.clear()
             except TimeoutError:
                 pass
+            next_draw = loop.time() + interval
             try:
                 node_infos = self.handler.node_infos()
                 await loop.run_in_executor(self.executor, self.drawer.draw_status, node_infos)

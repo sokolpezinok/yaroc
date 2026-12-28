@@ -79,3 +79,38 @@ class TestForwarder(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
                 await task
                 drawer.epd.Clear.assert_called_once()
+
+    async def test_draw_status_loop_subtracts_draw_duration_from_interval(self):
+        drawer = StatusDrawer({})
+        forwarder = _make_forwarder(drawer)
+
+        def slow_draw(_node_infos):
+            import time
+
+            time.sleep(0.05)
+
+        loop = asyncio.get_running_loop()
+        start = loop.time()
+        draw_times: list[float] = []
+        second_draw = asyncio.Event()
+
+        def recording_draw(node_infos):
+            draw_times.append(loop.time() - start)
+            slow_draw(node_infos)
+            if len(draw_times) >= 2:
+                loop.call_soon_threadsafe(second_draw.set)
+
+        drawer.draw_status = MagicMock(side_effect=recording_draw)
+        task = asyncio.create_task(forwarder._draw_status_loop(interval=0.1))
+        try:
+            await asyncio.wait_for(second_draw.wait(), timeout=1.0)
+        finally:
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            forwarder.executor.shutdown(wait=True)
+
+        # Second draw should start ~0.1s after first draw started (not 0.15s).
+        elapsed_between_starts = draw_times[1] - draw_times[0]
+        self.assertLess(elapsed_between_starts, 0.13)
+        self.assertGreaterEqual(elapsed_between_starts, 0.08)
