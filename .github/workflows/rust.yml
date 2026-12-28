@@ -70,10 +70,12 @@ jobs:
         cargo build -r
         cargo check -p yaroc-nrf52840-bootloader
         cargo build -r -p yaroc-nrf52840-bootloader
+        cargo check -p yaroc-nrf52840-installer
     - name: Run clippy
       run: |
         cargo clippy -- -D warnings
         cargo clippy -p yaroc-nrf52840-bootloader -- -D warnings
+        cargo clippy -p yaroc-nrf52840-installer -- -D warnings
 
   release:
     name: Release
@@ -102,6 +104,7 @@ jobs:
         cp target/thumbv7em-none-eabihf/release/yaroc-nrf52840 target/thumbv7em-none-eabihf/release/yaroc-nrf52840-${VERSION}.elf
         cargo objcopy --release -p yaroc-nrf52840-bootloader --target thumbv7em-none-eabihf -- -O ihex target/thumbv7em-none-eabihf/release/yaroc-nrf52840-bootloader-${VERSION}.hex
         cp target/thumbv7em-none-eabihf/release/yaroc-nrf52840-bootloader target/thumbv7em-none-eabihf/release/yaroc-nrf52840-bootloader-${VERSION}.elf
+        ./nrf52840/installer/build_uf2.sh "target/thumbv7em-none-eabihf/release/yaroc-nrf52840-installer-${VERSION}.uf2"
     - name: Upload firmware artifacts
       uses: actions/upload-artifact@v6
       with:
@@ -112,6 +115,7 @@ jobs:
           target/thumbv7em-none-eabihf/release/yaroc-nrf52840-${{ env.VERSION }}.elf
           target/thumbv7em-none-eabihf/release/yaroc-nrf52840-bootloader-${{ env.VERSION }}.hex
           target/thumbv7em-none-eabihf/release/yaroc-nrf52840-bootloader-${{ env.VERSION }}.elf
+          target/thumbv7em-none-eabihf/release/yaroc-nrf52840-installer-${{ env.VERSION }}.uf2
     - name: Release
       uses: softprops/action-gh-release@v2
       with:
@@ -122,3 +126,4 @@ jobs:
           target/thumbv7em-none-eabihf/release/yaroc-nrf52840-${{ env.VERSION }}.elf
           target/thumbv7em-none-eabihf/release/yaroc-nrf52840-bootloader-${{ env.VERSION }}.hex
           target/thumbv7em-none-eabihf/release/yaroc-nrf52840-bootloader-${{ env.VERSION }}.elf
+          target/thumbv7em-none-eabihf/release/yaroc-nrf52840-installer-${{ env.VERSION }}.uf2
