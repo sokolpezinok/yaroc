@@ -35,6 +35,10 @@ pub enum Command {
         #[command(subcommand)]
         log_type: LogType,
     },
+
+    /// Show node identity, connection status, signal quality, and device health
+    #[command(alias = "info")]
+    NodeInfo,
 }
 
 #[derive(Subcommand, Debug, PartialEq)]
@@ -136,5 +140,16 @@ mod tests {
             Args::parse_from(["test_bin", "--port", "/dev/ttyACM0", "export-config"]);
         assert_eq!(args_dump_config.port, "/dev/ttyACM0");
         assert_eq!(args_dump_config.command, Command::ExportConfig);
+    }
+
+    #[test]
+    fn test_args_parsing_node_info() {
+        let args = Args::parse_from(["test_bin", "-p", "/dev/ttyACM0", "node-info"]);
+        assert_eq!(args.port, "/dev/ttyACM0");
+        assert_eq!(args.command, Command::NodeInfo);
+
+        let args_alias = Args::parse_from(["test_bin", "-p", "/dev/ttyACM0", "info"]);
+        assert_eq!(args_alias.port, "/dev/ttyACM0");
+        assert_eq!(args_alias.command, Command::NodeInfo);
     }
 }

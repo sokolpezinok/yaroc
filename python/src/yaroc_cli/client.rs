@@ -6,7 +6,7 @@ use log::{error, info};
 use postcard::to_stdvec;
 use yaroc_common::bg77::modem_manager::ModemConfig;
 use yaroc_common::send_punch::DeviceConfig;
-use yaroc_common::usb::{UsbCommand, UsbResponse};
+use yaroc_common::usb::{NodeInfo, UsbCommand, UsbResponse};
 
 use crate::config::Config;
 
@@ -140,6 +140,15 @@ impl<S: Read + Write + SetTimeout> UsbDeviceClient<S> {
     /// Requests stored modem AT response logs and returns a streaming reader over the responses.
     pub fn stream_modem_logs(&mut self) -> Result<&mut PostcardReader<S>, String> {
         self.send_command_responses(&UsbCommand::GetLoggedAtResponseLogs)
+    }
+
+    /// Requests a non-blocking snapshot of node identity, connection status, and health.
+    pub fn get_node_info(&mut self) -> Result<NodeInfo, String> {
+        match self.send_command(&UsbCommand::GetNodeInfo) {
+            Ok(UsbResponse::NodeInfo(info)) => Ok(info),
+            Ok(r) => Err(format!("Unexpected response from node-info: {r:?}")),
+            Err(e) => Err(format!("Failed to get node info from device: {e}")),
+        }
     }
 
     /// Requests stored punch logs and returns a streaming reader over the responses.
@@ -453,5 +462,46 @@ mod tests {
             decode_written_commands(&client.reader.get_ref().written).as_slice(),
             [UsbCommand::GetPunchLogs]
         ));
+    }
+
+    #[test]
+    fn test_get_node_info_success() {
+        use yaroc_common::status::{CellNetworkType, CellSignalInfo};
+        use yaroc_common::usb::NodeConnectionState;
+
+        let info = NodeInfo {
+            mac_address: HString::try_from("a1b2c3d4e5f6").unwrap(),
+            firmware_version: HString::try_from("0.2.0-beta.1").unwrap(),
+            modem_firmware: Some(HString::try_from("BG77LAR02A04").unwrap()),
+            connection_state: NodeConnectionState::MqttConnected,
+            signal_info: Some(CellSignalInfo {
+                network_type: CellNetworkType::LteM,
+                rsrp_dbm: -95,
+                snr_cb: 38,
+                cellid: Some(0x2EF46),
+            }),
+            batt_mv: Some(3920),
+            cpu_temperature_dc: Some(285),
+            uptime_secs: 5025,
+        };
+        let stream =
+            MockSerialStream::new(encode_responses(&[UsbResponse::NodeInfo(info.clone())]));
+        let mut client = UsbDeviceClient::new(stream);
+
+        let returned = client.get_node_info().unwrap();
+        assert_eq!(returned, info);
+        assert!(matches!(
+            decode_written_commands(&client.reader.get_ref().written).as_slice(),
+            [UsbCommand::GetNodeInfo]
+        ));
+    }
+
+    #[test]
+    fn test_get_node_info_unexpected_response() {
+        let stream = MockSerialStream::new(encode_responses(&[UsbResponse::Ok]));
+        let mut client = UsbDeviceClient::new(stream);
+
+        let err = client.get_node_info().unwrap_err();
+        assert!(err.contains("Unexpected response from node-info"));
     }
 }

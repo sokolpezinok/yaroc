@@ -19,6 +19,151 @@ use logs::{dump_logged_at_response_logs, write_mch_logs_to_csv, write_punch_logs
 pub use transport::SetTimeout;
 
 use crate::config::Config;
+use yaroc_common::status::{CellNetworkType, SignalStrength, voltage_to_percent};
+use yaroc_common::usb::{NodeConnectionState, NodeInfo};
+
+const SIGNAL_STICKS: [&str; 5] = ["▁▁▁▁", "▂▁▁▁", "▂▄▁▁", "▂▄▆▁", "▂▄▆█"];
+
+/// Formats a duration in seconds as a compact human-readable uptime string.
+pub fn format_uptime(secs: u64) -> String {
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3_600;
+    let minutes = (secs % 3_600) / 60;
+    let seconds = secs % 60;
+
+    let mut parts = Vec::new();
+    if days > 0 {
+        parts.push(format!("{days}d"));
+    }
+    if hours > 0 {
+        parts.push(format!("{hours}h"));
+    }
+    if minutes > 0 {
+        parts.push(format!("{minutes}m"));
+    }
+    parts.push(format!("{seconds}s"));
+    parts.join(" ")
+}
+
+/// Formats a signed tenth-unit integer (e.g., centibels or deci-degrees) with one decimal place.
+fn format_deci(val: i16) -> String {
+    let sign = if val < 0 { "-" } else { "" };
+    let abs = val.unsigned_abs();
+    format!("{sign}{}.{}", abs / 10, abs % 10)
+}
+
+fn format_connection_state(state: NodeConnectionState) -> &'static str {
+    match state {
+        NodeConnectionState::Disconnected => "Disconnected",
+        NodeConnectionState::ConnectingCellular => "Connecting cellular",
+        NodeConnectionState::CellularRegistrationFailed => "Cellular registration failed",
+        NodeConnectionState::ConnectingMqtt => "Connecting MQTT",
+        NodeConnectionState::TcpError => "TCP error",
+        NodeConnectionState::ConnectError => "MQTT connect error",
+        NodeConnectionState::MqttConnected => "MQTT connected",
+    }
+}
+
+fn format_network_type(network_type: CellNetworkType) -> &'static str {
+    match network_type {
+        CellNetworkType::NbIotEcl0 => "NB-IoT ECL0",
+        CellNetworkType::NbIotEcl1 => "NB-IoT ECL1",
+        CellNetworkType::NbIotEcl2 => "NB-IoT ECL2",
+        CellNetworkType::LteM => "LTE-M",
+        CellNetworkType::Umts => "UMTS",
+        CellNetworkType::Lte => "LTE",
+        CellNetworkType::Nr5g => "5G",
+        CellNetworkType::Unknown => "Unknown",
+    }
+}
+
+fn format_signal_strength(strength: SignalStrength) -> &'static str {
+    match strength {
+        SignalStrength::Disconnected => "Disconnected",
+        SignalStrength::Weak => "Weak",
+        SignalStrength::Fair => "Fair",
+        SignalStrength::Good => "Good",
+        SignalStrength::Excellent => "Excellent",
+    }
+}
+
+/// Formats a [`NodeInfo`] snapshot for human-readable terminal display.
+pub fn format_node_info(info: &NodeInfo) -> String {
+    use std::fmt::Write as _;
+
+    let cellular_connected = !matches!(
+        info.connection_state,
+        NodeConnectionState::Disconnected
+            | NodeConnectionState::ConnectingCellular
+            | NodeConnectionState::CellularRegistrationFailed
+    );
+
+    let signal_line = match (&info.signal_info, cellular_connected) {
+        (Some(signal), true) => {
+            let strength = signal.signal_strength();
+            let sticks = SIGNAL_STICKS[strength as usize];
+            let label = format_signal_strength(strength);
+            let network = format_network_type(signal.network_type);
+            let snr = format_deci(signal.snr_cb);
+            let cell = match signal.cellid {
+                Some(id) => format!(", cell {id:X}"),
+                None => String::new(),
+            };
+            format!(
+                "{sticks} {label} ({network}, RSRP {} dBm, SNR {snr} dB{cell})",
+                signal.rsrp_dbm
+            )
+        }
+        (Some(signal), false) => {
+            let sticks = SIGNAL_STICKS[SignalStrength::Disconnected as usize];
+            let network = format_network_type(signal.network_type);
+            let snr = format_deci(signal.snr_cb);
+            let cell = match signal.cellid {
+                Some(id) => format!(", cell {id:X}"),
+                None => String::new(),
+            };
+            format!(
+                "{sticks} Disconnected ({network}, RSRP {} dBm, SNR {snr} dB{cell})",
+                signal.rsrp_dbm
+            )
+        }
+        (None, _) => format!(
+            "{} Disconnected",
+            SIGNAL_STICKS[SignalStrength::Disconnected as usize]
+        ),
+    };
+
+    let modem_fw = info.modem_firmware.as_ref().map_or("N/A", |s| s.as_str());
+    let battery = match info.batt_mv {
+        Some(mv) => format!(
+            "{}.{:02} V ({}%)",
+            mv / 1000,
+            (mv % 1000) / 10,
+            voltage_to_percent(mv)
+        ),
+        None => "N/A".to_string(),
+    };
+    let cpu_temp = match info.cpu_temperature_dc {
+        Some(dc) => format!("{} °C", format_deci(dc)),
+        None => "N/A".to_string(),
+    };
+    let uptime = format_uptime(info.uptime_secs);
+
+    let mut out = String::new();
+    let _ = writeln!(out, "MAC Address:      {}", info.mac_address);
+    let _ = writeln!(out, "YAROC Firmware:   {}", info.firmware_version);
+    let _ = writeln!(out, "Modem Firmware:   {modem_fw}");
+    let _ = writeln!(
+        out,
+        "Connection:       {}",
+        format_connection_state(info.connection_state)
+    );
+    let _ = writeln!(out, "Signal:           {signal_line}");
+    let _ = writeln!(out, "Battery:          {battery}");
+    let _ = writeln!(out, "CPU Temperature:  {cpu_temp}");
+    let _ = writeln!(out, "Uptime:           {uptime}");
+    out
+}
 
 /// Reads and parses a TOML configuration file and applies it to the connected device.
 fn configure<S: Read + Write + SetTimeout>(
@@ -94,6 +239,12 @@ where
                     .map_err(|e| format!("Failed to write punch logs to stdout: {e}"))
             }
         },
+        Command::NodeInfo => {
+            let info = client.get_node_info()?;
+            write!(out, "{}", format_node_info(&info))
+                .map_err(|e| format!("Failed to write node info: {e}"))?;
+            Ok(())
+        }
     }
 }
 
@@ -321,5 +472,89 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0], PunchCsvRow::HEADER);
         assert!(lines[1].starts_with("1715004,47,"));
+    }
+
+    #[test]
+    fn test_execute_command_node_info_connected() {
+        use yaroc_common::status::CellSignalInfo;
+
+        let info = NodeInfo {
+            mac_address: HString::try_from("a1b2c3d4e5f6").unwrap(),
+            firmware_version: HString::try_from("0.2.0-beta.1").unwrap(),
+            modem_firmware: Some(HString::try_from("BG77LAR02A04").unwrap()),
+            connection_state: NodeConnectionState::MqttConnected,
+            signal_info: Some(CellSignalInfo {
+                network_type: CellNetworkType::LteM,
+                rsrp_dbm: -95,
+                snr_cb: 38,
+                cellid: Some(0x2EF46),
+            }),
+            batt_mv: Some(3920),
+            cpu_temperature_dc: Some(285),
+            uptime_secs: 5025,
+        };
+        let stream = MockSerialStream::new(encode_responses(&[UsbResponse::NodeInfo(info)]));
+        let mut client = UsbDeviceClient::new(stream);
+        let mut out = Vec::new();
+
+        execute_command(&mut client, Command::NodeInfo, &mut out).unwrap();
+
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("MAC Address:      a1b2c3d4e5f6"));
+        assert!(text.contains("YAROC Firmware:   0.2.0-beta.1"));
+        assert!(text.contains("Modem Firmware:   BG77LAR02A04"));
+        assert!(text.contains("Connection:       MQTT connected"));
+        assert!(
+            text.contains(
+                "Signal:           ▂▄▆▁ Good (LTE-M, RSRP -95 dBm, SNR 3.8 dB, cell 2EF46)"
+            )
+        );
+        assert!(text.contains("Battery:          3.92 V (73%)"));
+        assert!(text.contains("CPU Temperature:  28.5 °C"));
+        assert!(text.contains("Uptime:           1h 23m 45s"));
+    }
+
+    #[test]
+    fn test_execute_command_node_info_disconnected_and_negative_values() {
+        use yaroc_common::status::CellSignalInfo;
+
+        let info = NodeInfo {
+            mac_address: HString::try_from("a1b2c3d4e5f6").unwrap(),
+            firmware_version: HString::try_from("0.2.0-beta.1").unwrap(),
+            modem_firmware: None,
+            connection_state: NodeConnectionState::Disconnected,
+            signal_info: Some(CellSignalInfo {
+                network_type: CellNetworkType::NbIotEcl0,
+                rsrp_dbm: -105,
+                snr_cb: -5,
+                cellid: None,
+            }),
+            batt_mv: None,
+            cpu_temperature_dc: Some(-5),
+            uptime_secs: 0,
+        };
+        let stream = MockSerialStream::new(encode_responses(&[UsbResponse::NodeInfo(info)]));
+        let mut client = UsbDeviceClient::new(stream);
+        let mut out = Vec::new();
+
+        execute_command(&mut client, Command::NodeInfo, &mut out).unwrap();
+
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("Modem Firmware:   N/A"));
+        assert!(text.contains("Connection:       Disconnected"));
+        assert!(text.contains("Signal:           ▁▁▁▁ Disconnected"));
+        assert!(text.contains("SNR -0.5 dB"));
+        assert!(text.contains("Battery:          N/A"));
+        assert!(text.contains("CPU Temperature:  -0.5 °C"));
+        assert!(text.contains("Uptime:           0s"));
+    }
+
+    #[test]
+    fn test_format_uptime() {
+        assert_eq!(format_uptime(0), "0s");
+        assert_eq!(format_uptime(45), "45s");
+        assert_eq!(format_uptime(65), "1m 5s");
+        assert_eq!(format_uptime(3661), "1h 1m 1s");
+        assert_eq!(format_uptime(90061), "1d 1h 1m 1s");
     }
 }
