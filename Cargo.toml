@@ -4,6 +4,7 @@ members = [
   "napi",
   "nrf52840",
   "nrf52840/bootloader",
+  "nrf52840/installer",
   "python",
   "receiver",
 ]

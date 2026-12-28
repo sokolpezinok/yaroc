@@ -1,0 +1,14 @@
+[package]
+name = "yaroc-nrf52840-installer"
+version = "0.2.0-beta.1"
+authors = ["Lukáš Poláček <lukas@polacek.email>"]
+edition = { workspace = true }
+rust-version = { workspace = true }
+
+[features]
+embed-payloads = []
+
+[dependencies]
+cortex-m = { version = "0.7", features = ["inline-asm"] }
+cortex-m-rt = { version = "0.7", features = ["set-vtor"] }
+nrf-pac = { version = "0.4", features = ["nrf52840"] }
