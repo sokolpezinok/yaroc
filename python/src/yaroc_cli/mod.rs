@@ -98,9 +98,13 @@ pub fn format_node_info(info: &NodeInfo) -> String {
             | NodeConnectionState::CellularRegistrationFailed
     );
 
-    let signal_line = match (&info.signal_info, cellular_connected) {
-        (Some(signal), true) => {
-            let strength = signal.signal_strength();
+    let signal_line = match &info.signal_info {
+        Some(signal) => {
+            let strength = if cellular_connected {
+                signal.signal_strength()
+            } else {
+                SignalStrength::Disconnected
+            };
             let sticks = SIGNAL_STICKS[strength as usize];
             let label = format_signal_strength(strength);
             let network = format_network_type(signal.network_type);
@@ -114,20 +118,7 @@ pub fn format_node_info(info: &NodeInfo) -> String {
                 signal.rsrp_dbm
             )
         }
-        (Some(signal), false) => {
-            let sticks = SIGNAL_STICKS[SignalStrength::Disconnected as usize];
-            let network = format_network_type(signal.network_type);
-            let snr = format_deci(signal.snr_cb);
-            let cell = match signal.cellid {
-                Some(id) => format!(", cell {id:X}"),
-                None => String::new(),
-            };
-            format!(
-                "{sticks} Disconnected ({network}, RSRP {} dBm, SNR {snr} dB{cell})",
-                signal.rsrp_dbm
-            )
-        }
-        (None, _) => format!(
+        None => format!(
             "{} Disconnected",
             SIGNAL_STICKS[SignalStrength::Disconnected as usize]
         ),
@@ -184,6 +175,7 @@ fn configure<S: Read + Write + SetTimeout>(
 pub fn execute_command<S, W>(
     client: &mut UsbDeviceClient<S>,
     command: Command,
+    protocol_version: u32,
     out: &mut W,
 ) -> Result<(), String>
 where
@@ -240,6 +232,11 @@ where
             }
         },
         Command::NodeInfo => {
+            if protocol_version < 1 {
+                return Err(format!(
+                    "Device uses USB protocol v{protocol_version}; 'node-info' requires protocol v1 or newer"
+                ));
+            }
             let info = client.get_node_info()?;
             write!(out, "{}", format_node_info(&info))
                 .map_err(|e| format!("Failed to write node info: {e}"))?;
@@ -274,16 +271,19 @@ pub fn yaroc_cli() {
         .expect("Unable to open serial port");
     let mut client = UsbDeviceClient::new(serial);
 
-    match client.handshake() {
-        Ok(version) => info!("Connected to YAROC device (protocol v{version})"),
+    let protocol_version = match client.handshake() {
+        Ok(version) => {
+            info!("Connected to YAROC device (protocol v{version})");
+            version
+        }
         Err(e) => {
             error!("USB handshake failed, you probably selected the wrong device: {e}");
             return;
         }
-    }
+    };
 
     let mut stdout = std::io::stdout();
-    if let Err(err) = execute_command(&mut client, args.command, &mut stdout) {
+    if let Err(err) = execute_command(&mut client, args.command, protocol_version, &mut stdout) {
         error!("{err}");
     }
 }
@@ -332,7 +332,7 @@ mod tests {
         let mut client = UsbDeviceClient::new(stream);
         let mut out = Vec::new();
 
-        execute_command(&mut client, Command::ExportConfig, &mut out).unwrap();
+        execute_command(&mut client, Command::ExportConfig, 1, &mut out).unwrap();
 
         let toml_out = String::from_utf8(out).unwrap();
         assert!(toml_out.contains("minicallhome_interval = 45"));
@@ -346,7 +346,7 @@ mod tests {
         let mut client = UsbDeviceClient::new(stream);
         let mut out = Vec::new();
 
-        execute_command(&mut client, Command::EraseFlash, &mut out).unwrap();
+        execute_command(&mut client, Command::EraseFlash, 1, &mut out).unwrap();
         assert!(out.is_empty());
     }
 
@@ -374,6 +374,7 @@ mod tests {
             Command::Configure {
                 config: temp_path.clone(),
             },
+            1,
             &mut out,
         );
         let _ = std::fs::remove_file(&temp_path);
@@ -412,6 +413,7 @@ mod tests {
             Command::DumpLogs {
                 log_type: LogType::Mch { gpx: None },
             },
+            1,
             &mut out,
         )
         .unwrap();
@@ -434,6 +436,7 @@ mod tests {
             Command::DumpLogs {
                 log_type: LogType::Modem,
             },
+            1,
             &mut out,
         )
         .unwrap();
@@ -463,6 +466,7 @@ mod tests {
             Command::DumpLogs {
                 log_type: LogType::Punches,
             },
+            1,
             &mut out,
         )
         .unwrap();
@@ -497,7 +501,7 @@ mod tests {
         let mut client = UsbDeviceClient::new(stream);
         let mut out = Vec::new();
 
-        execute_command(&mut client, Command::NodeInfo, &mut out).unwrap();
+        execute_command(&mut client, Command::NodeInfo, 1, &mut out).unwrap();
 
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("MAC Address:      a1b2c3d4e5f6"));
@@ -537,7 +541,7 @@ mod tests {
         let mut client = UsbDeviceClient::new(stream);
         let mut out = Vec::new();
 
-        execute_command(&mut client, Command::NodeInfo, &mut out).unwrap();
+        execute_command(&mut client, Command::NodeInfo, 1, &mut out).unwrap();
 
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("Modem Firmware:   N/A"));
@@ -547,6 +551,35 @@ mod tests {
         assert!(text.contains("Battery:          N/A"));
         assert!(text.contains("CPU Temperature:  -0.5 °C"));
         assert!(text.contains("Uptime:           0s"));
+    }
+
+    #[test]
+    fn test_execute_command_node_info_requires_protocol_v1() {
+        let stream = MockSerialStream::new(Vec::new());
+        let mut client = UsbDeviceClient::new(stream);
+        let mut out = Vec::new();
+
+        let err = execute_command(&mut client, Command::NodeInfo, 0, &mut out).unwrap_err();
+        assert!(err.contains("requires protocol v1"));
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn test_format_node_info_without_signal() {
+        let info = NodeInfo {
+            mac_address: HString::try_from("a1b2c3d4e5f6").unwrap(),
+            firmware_version: HString::try_from("0.2.0-beta.1").unwrap(),
+            modem_firmware: None,
+            connection_state: NodeConnectionState::ConnectingCellular,
+            signal_info: None,
+            batt_mv: None,
+            cpu_temperature_dc: None,
+            uptime_secs: 12,
+        };
+        let text = format_node_info(&info);
+        assert!(text.contains("Connection:       Connecting cellular"));
+        assert!(text.contains("Signal:           ▁▁▁▁ Disconnected"));
+        assert!(text.contains("CPU Temperature:  N/A"));
     }
 
     #[test]
