@@ -32,7 +32,10 @@ Reflecting this name, the project's logo is based on the orienteering ISOM map s
 
 # Hardware Recommendations
 
-There will be a much more detailed and separate "Hardware recommendation" section later, but here is a short list of recommended setups:
+> [!WARNING]
+> The detailed [Hardware Recommendations](docs/hardware.md) guide is still incomplete and a work in progress. Progress and remaining items are tracked in [issue #62](https://github.com/sokolpezinok/yaroc/issues/62).
+
+Here is a short list of recommended setups:
 
 * **Finish Area, running `yarocd`**: [Raspberry Pi](https://rpishop.cz/) with a [Waveshare 2.66inch e-Paper Module](https://www.waveshare.com/2.66inch-e-paper-module.htm?srsltid=AfmBOoomFRnIrLDNmAqFSNwTLLluj7piMe67DC6wXiycHHUCPPDH4UsE) and a [Waveshare CP2102 USB UART Board (Type A)](https://www.waveshare.com/cp2102-usb-uart-board-type-a.htm) to display status and receive punches via USB (directly to MeOS, QuickEvent, etc.). Optionally, include a [RAK6421 Raspberry Pi HAT](https://store.rakwireless.com/products/wisblock-adapter-board-raspberry-pi-rak6421) + [RAK13300](https://store.rakwireless.com/products/rak13300-wisblock-lpwan) to listen to Meshtastic punches directly in `yarocd`.
 * **Online Controls (NB-IoT/LTE-M variant), running YAROC nRF52840 firmware**: [RAK Link.One](https://store.rakwireless.com/products/link-one-lte-m-nb-iot-lorawan-device-based-on-nrf52840-sx1262-and-bg77-arduino-ide-compatible?variant=42659406446790) (EU868 for Europe, US915 for the US; or the variant matching your region) with Unify Enclosure, and a SportIdent SRR sensor connected to the RAK19007 base board UART pins. We recommend using a hybrid LTE-M / NB-IoT SIM card if available. Flashing is done directly over USB (no debug probe required).
