@@ -4,9 +4,6 @@ from asyncio import Task
 from datetime import timedelta
 from typing import Any, Dict
 
-from dependency_injector import containers, providers
-from dependency_injector.wiring import Provide, inject
-
 from ..clients.client import Client, ClientGroup
 from ..clients.mop import MopClient
 from ..clients.mqtt import MqttClient, SIM7020MqttClient
@@ -28,6 +25,14 @@ def get_log_level(log_level: str | None) -> int:
     else:
         print(f"Wrong log-level setting {log_level}")
         sys.exit(1)
+
+
+def setup_logging(log_level: str | None) -> None:
+    logging.basicConfig(
+        level=get_log_level(log_level),
+        format="%(asctime)s.%(msecs)03d - %(levelname)s - %(message)s",
+        datefmt="%H:%M:%S",
+    )
 
 
 REQUIRED_CLIENT_FIELDS: dict[str, tuple[str, ...]] = {
@@ -99,65 +104,47 @@ def create_message_handler(
     return builder.build()
 
 
-class Container(containers.DeclarativeContainer):
-    config = providers.Configuration()
-    log_level = providers.Callable(get_log_level, config.log_level)
-
-    logging = providers.Resource(
-        logging.basicConfig,
-        level=log_level,
-        format="%(asctime)s.%(msecs)03d - %(levelname)s - %(message)s",
-        datefmt="%H:%M:%S",
-    )
-
-    async_at = providers.Singleton(AsyncATCom.from_port, config.client.sim7020.port)
-
-    client_factories: providers.FactoryAggregate[Client] = providers.FactoryAggregate(
-        serial=providers.Callable(
-            SerialClient.create, config.client.serial.port, config.client.serial.retry
-        ),
-        sirap=providers.Factory(SirapClient, config.client.sirap.ip, config.client.sirap.port),
-        mop=providers.Factory(MopClient, config.client.mop.api_key, config.client.mop.mop_xml),
-        mqtt=providers.Factory(MqttClient, config.hostname, config.mac_address, config.client.mqtt),
-        sim7020=providers.Factory(
-            SIM7020MqttClient,
-            config.hostname,
-            config.mac_address,
-            async_at,
-            config.client.sim7020,
-        ),
-        roc=providers.Factory(RocClient),
-    )
-    message_handler = providers.Callable(
-        create_message_handler, config.punch_source, config.meshtastic
-    )
-
-
-@inject
 async def create_clients(
-    client_factories: providers.FactoryAggregate,
-    mac_addresses: Dict[str, str] = {},
-    config: Dict[str, Any] | None = Provide[Container.config.client],
+    config: Dict[str, Any],
+    mac_addresses: Dict[str, str] | None = None,
 ) -> ClientGroup:
+    mac_addresses = mac_addresses or {}
+    client_config = config.get("client", {})
     clients: list[Client] = []
     tasks: list[Task] = []
-    if config is not None:
-        if config.get("serial", {}).get("enable", False):
-            logging.info(f"Enabled serial client at {config['serial']['port']}")
-            serial: SerialClient = await client_factories.serial()
+    if isinstance(client_config, dict):
+        serial_cfg = client_config.get("serial", {})
+        if serial_cfg.get("enable", False):
+            logging.info(f"Enabled serial client at {serial_cfg['port']}")
+            serial: SerialClient = await SerialClient.create(
+                serial_cfg["port"], serial_cfg.get("retry", False)
+            )
             clients.append(serial)
-        if config.get("sim7020", {}).get("enable", False):
-            clients.append(await client_factories.sim7020())
-            logging.info(f"Enabled SIM7020 MQTT client at {config['sim7020']['port']}")
-        if config.get("sirap", {}).get("enable", False):
-            clients.append(client_factories.sirap())
+        sim7020_cfg = client_config.get("sim7020", {})
+        if sim7020_cfg.get("enable", False):
+            async_at = await AsyncATCom.from_port(sim7020_cfg.get("port"))
+            if async_at is not None:
+                clients.append(
+                    SIM7020MqttClient(
+                        config["hostname"],
+                        config["mac_address"],
+                        async_at,
+                        sim7020_cfg,
+                    )
+                )
+                logging.info(f"Enabled SIM7020 MQTT client at {sim7020_cfg['port']}")
+        sirap_cfg = client_config.get("sirap", {})
+        if sirap_cfg.get("enable", False):
+            clients.append(SirapClient(sirap_cfg["ip"], sirap_cfg["port"]))
             logging.info("Enabled SIRAP client")
-        if config.get("mqtt", {}).get("enable", False):
+        mqtt_cfg = client_config.get("mqtt", {})
+        if mqtt_cfg.get("enable", False):
             logging.info("Enabled MQTT client")
-            clients.append(client_factories.mqtt())
-        if config.get("roc", {}).get("enable", False):
+            clients.append(MqttClient(config["hostname"], config["mac_address"], mqtt_cfg))
+        roc_cfg = client_config.get("roc", {})
+        if roc_cfg.get("enable", False):
             logging.info("Enabled ROC client")
-            override_map = config.get("roc", {}).get("override", {})
+            override_map = roc_cfg.get("override", {})
             mac_override_map = {}
             for name, mac_address in override_map.items():
                 if name not in mac_addresses:
@@ -166,8 +153,9 @@ async def create_clients(
                     )
                     continue
                 mac_override_map[mac_addresses[name]] = mac_address
-            clients.append(client_factories.roc(mac_override_map))
-        if config.get("mop", {}).get("enable", False):
-            clients.append(client_factories.mop())
+            clients.append(RocClient(mac_override_map))
+        mop_cfg = client_config.get("mop", {})
+        if mop_cfg.get("enable", False):
+            clients.append(MopClient(mop_cfg["api_key"], mop_cfg["mop_xml"]))
             logging.info("Enabled MOP client")
     return ClientGroup(clients, tasks)

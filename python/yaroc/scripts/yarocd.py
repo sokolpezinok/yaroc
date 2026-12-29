@@ -6,7 +6,7 @@ import tomllib
 
 from ..clients.mqtt import BROKER_PORT, BROKER_URL
 from ..rs import HostInfo, MessageHandlerBuilder, MqttConfig, SerialClient, find_config_file
-from ..utils.container import Container, create_clients, validate_config
+from ..utils.container import create_clients, setup_logging, validate_config
 from ..utils.forwarder import Forwarder
 from ..utils.status import StatusDrawer
 from ..utils.sys_info import eth_mac_addr, run_asyncio
@@ -17,10 +17,7 @@ async def main_loop() -> None:
     with open(config_path, "rb") as f:
         config = tomllib.load(f)
 
-    container = Container()
-    container.config.from_dict(config)
-    container.init_resources()
-    container.wire(modules=["yaroc.utils.container"])
+    setup_logging(config.get("log_level"))
 
     mqtt_toml = config.get("mqtt", {})
     if isinstance(mqtt_toml, dict):
@@ -49,7 +46,7 @@ async def main_loop() -> None:
         config["client"].pop("mqtt", None)  # Disallow MQTT forwarding to break infinite loops
         config["client"].pop("sim7020", None)  # ... also for SIM7020
     validate_config(config)
-    client_group = await create_clients(container.client_factories, mac_addresses)
+    client_group = await create_clients(config, mac_addresses)
     if client_group.len() == 0:
         logging.info("Listening without forwarding")
 

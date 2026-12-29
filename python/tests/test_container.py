@@ -2,7 +2,7 @@ import unittest
 from datetime import timedelta
 from unittest.mock import patch
 
-from yaroc.utils.container import Container, create_clients, validate_config
+from yaroc.utils.container import create_clients, create_message_handler, validate_config
 
 
 class TestContainer(unittest.IsolatedAsyncioTestCase):
@@ -18,10 +18,10 @@ class TestContainer(unittest.IsolatedAsyncioTestCase):
                 "usb": {"enable": True},
             },
         }
-        container = Container()
-        container.config.from_dict(config)
-
-        handler = container.message_handler()
+        handler = create_message_handler(
+            config.get("punch_source"),
+            config.get("meshtastic"),
+        )
         self.assertEqual(handler, mock_builder.build.return_value)
         mock_builder.with_meshtastic.assert_called_with(False)
         mock_builder.with_sportident.assert_called_with(True)
@@ -41,10 +41,10 @@ class TestContainer(unittest.IsolatedAsyncioTestCase):
                 "watch_usb": True,
             },
         }
-        container = Container()
-        container.config.from_dict(config)
-
-        handler = container.message_handler()
+        handler = create_message_handler(
+            config.get("punch_source"),
+            config.get("meshtastic"),
+        )
         self.assertEqual(handler, mock_builder.build.return_value)
         mock_builder.with_meshtastic.assert_called_with(True)
         mock_builder.with_sportident.assert_called_with(True)
@@ -67,10 +67,10 @@ class TestContainer(unittest.IsolatedAsyncioTestCase):
                 },
             },
         }
-        container = Container()
-        container.config.from_dict(config)
-
-        handler = container.message_handler()
+        handler = create_message_handler(
+            config.get("punch_source"),
+            config.get("meshtastic"),
+        )
         self.assertEqual(handler, mock_builder.build.return_value)
         mock_builder.with_dns.assert_called_with([("001122334455", "node1")])
         mock_builder.with_meshtastic.assert_called_with(True)
@@ -94,10 +94,10 @@ class TestContainer(unittest.IsolatedAsyncioTestCase):
                 },
             },
         }
-        container = Container()
-        container.config.from_dict(config)
-
-        handler = container.message_handler()
+        handler = create_message_handler(
+            config.get("punch_source"),
+            config.get("meshtastic"),
+        )
         self.assertEqual(handler, mock_builder.build.return_value)
         mock_builder.with_fake_punch.assert_called_with(timedelta(seconds=10), 12345, 99)
 
@@ -116,31 +116,30 @@ class TestContainer(unittest.IsolatedAsyncioTestCase):
                 },
             },
         }
-        container = Container()
-        container.config.from_dict(config)
-
-        handler = container.message_handler()
+        handler = create_message_handler(
+            config.get("punch_source"),
+            config.get("meshtastic"),
+        )
         self.assertEqual(handler, mock_builder.build.return_value)
         mock_builder.with_fake_punch.assert_called_with(timedelta(seconds=10), 46283, 47)
 
     @patch("yaroc.utils.container.logging.error")
     async def test_create_clients_roc_unknown_device(self, mock_logging_error):
-        container = Container()
         config = {
-            "roc": {
-                "enable": True,
-                "override": {
-                    "spr01": "b827eba22867",
-                    "spr05": "b827eba22868",
+            "client": {
+                "roc": {
+                    "enable": True,
+                    "override": {
+                        "spr01": "b827eba22867",
+                        "spr05": "b827eba22868",
+                    },
                 },
             },
         }
         mac_addresses = {
             "spr01": "112233445566",
         }
-        client_group = await create_clients(
-            container.client_factories, mac_addresses, config=config
-        )
+        client_group = await create_clients(config, mac_addresses)
         self.assertEqual(client_group.len(), 1)
         roc_client = client_group.clients[0]
         self.assertEqual(roc_client.mac_override_map, {"112233445566": "b827eba22867"})
