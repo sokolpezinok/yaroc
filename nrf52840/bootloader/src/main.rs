@@ -20,7 +20,7 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::{NoopRawMutex, ThreadModeRawMutex};
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Timer};
-use embassy_usb::Builder;
+use embassy_usb::{Builder, msos};
 use embassy_usb_dfu::consts::DfuAttributes;
 use embassy_usb_dfu::{Reset, new_state, usb_dfu};
 use static_cell::StaticCell;
@@ -34,6 +34,8 @@ pub static BOOTLOADER_START: u32 = 0x000F_7000;
 const WDT_TIMEOUT_SECS: u32 = 15;
 const WDT_PET_INTERVAL: Duration = Duration::from_secs(WDT_TIMEOUT_SECS as u64 / 3);
 const DBL_RESET_MAGIC: u32 = 0x5A11_DF00;
+const MSOS_VENDOR_CODE: u8 = 0x01;
+const DFU_BOOTLOADER_GUID: &str = "{9F4E2D1C-6B5A-4C3D-8E7F-1A2B3C4D5E6F}";
 /// Loop iterations for a ~500 ms double-click window at the default 64 MHz HFINT clock
 /// (`cortex_m::asm::delay` takes ~3 cycles per iteration on Cortex-M4).
 const DBL_RESET_DELAY_ITERS: u32 = (64_000 * 500) / 3;
@@ -186,12 +188,17 @@ async fn dfu_task(usbd: Peri<'static, peripherals::USBD>, flash: &'static FlashM
 
     let driver = Driver::new(usbd, Irqs, HardwareVbusDetect::new(Irqs));
     let mut usb_config = embassy_usb::Config::new(0xc0de, 0xcafe);
+    usb_config.composite_with_iads = false;
+    usb_config.device_class = 0x00;
+    usb_config.device_sub_class = 0x00;
+    usb_config.device_protocol = 0x00;
+    usb_config.device_release = 0x0021;
     usb_config.manufacturer = Some("Sokol Pezinok");
     usb_config.product = Some("Yaroc DFU Bootloader");
 
     let mut config_descriptor = [0; 64];
-    let mut bos_descriptor = [0; 32];
-    let mut msos_descriptor = [0; 64];
+    let mut bos_descriptor = [0; 64];
+    let mut msos_descriptor = [0; 256];
     let mut control_buf = [0; PAGE_SIZE];
 
     let mut dfu_state = new_state::<_, _, _, PAGE_SIZE>(
@@ -208,6 +215,13 @@ async fn dfu_task(usbd: Peri<'static, peripherals::USBD>, flash: &'static FlashM
         &mut msos_descriptor,
         &mut control_buf,
     );
+
+    builder.msos_descriptor(msos::windows_version::WIN8_1, MSOS_VENDOR_CODE);
+    builder.msos_feature(msos::CompatibleIdFeatureDescriptor::new("WINUSB", ""));
+    builder.msos_feature(msos::RegistryPropertyFeatureDescriptor::new(
+        "DeviceInterfaceGUIDs",
+        msos::PropertyData::RegMultiSz(&[DFU_BOOTLOADER_GUID]),
+    ));
 
     usb_dfu(&mut builder, &mut dfu_state, |_| {});
 
