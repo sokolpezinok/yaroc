@@ -47,7 +47,7 @@ Wire the SRR sensor to the **RAK19007 `J12`** header (**red** to `VDD`, **black*
 <!-- TODO: add better photo of assembled board inside enclosure -->
 <!-- ![Assembled RAK Link.One inside enclosure](images/link-one-assembled.jpg) -->
 
-![SRR wiring to RAK19007 J12 header](images/link-one-srr-wiring.jpg)
+<img src="images/link-one-srr-wiring.jpg" alt="SRR wiring to RAK19007 J12 header" width="600">
 
 <!-- TODO: add better photo of closed enclosure and replacement antenna -->
 <!-- ![Closed LTE-M / NB-IoT enclosure next to a dev board with the replacement antenna](images/link-one-enclosure-antenna.jpg) -->
@@ -111,12 +111,27 @@ Wire the SRR sensor using **`J12`** (**red** to `VDD`, **black** to `GND`) and *
 
 ### Wiring & assembly
 
+- **e-Paper display:** Follow the [Waveshare 2.66" e-Paper Module wiki](https://www.waveshare.com/wiki/2.66inch_e-Paper_Module) for Raspberry Pi wiring.
+- **CP2102 USB UART board:** See the [Waveshare CP2102 USB UART Board (type A) wiki](https://www.waveshare.com/wiki/CP2102_USB_UART_Board_(type_A)). Connect to Raspberry Pi physical pins **4** (`5V`, or pin **2**), **6** (`GND`), **8** (`TXD` → `RXD`), and **10** (`RXD` → `TXD`).
+- **Pinout reference:** See [pinout.xyz](https://pinout.xyz/) for the full Raspberry Pi GPIO header layout.
+
 <!-- TODO: add better photo of complete finish unit with e-Paper display -->
 <!-- ![Finish area Raspberry Pi unit with e-Paper display](images/rpi-finish-unit.jpg) -->
 
-![e-Paper and CP2102 USB UART wiring on Raspberry Pi](images/rpi-finish-wiring.jpg)
+<img src="images/rpi-finish-wiring.jpg" alt="e-Paper and CP2102 USB UART wiring on Raspberry Pi" width="600">
 
-![Optional RAK6421 and RAK13300 HAT stacked on Raspberry Pi](images/rpi-rak6421.jpg)
+<img src="images/rpi-rak6421.jpg" alt="Optional RAK6421 and RAK13300 HAT stacked on Raspberry Pi" width="600">
+
+**Using the e-Paper display with the RAK6421 + RAK13300 HAT:**
+
+- Mount the **RAK13300** in **slot 2** so it uses `CE1` (GPIO 7) instead of colliding with the display's `CE0` (GPIO 8).
+- Slot 2 uses **GPIO 24** for `Reset`, conflicting with the e-Paper's default `BUSY` pin (**GPIO 24**). Rewire `BUSY` to BCM **`23`** (pin 16), **`22`** (pin 15), or **`27`** (pin 13) and set `busy_pin` in `yarocd.toml`:
+
+  ```toml
+  [display]
+  model = "epd2in66"
+  busy_pin = 23  # 23, 22, or 27
+  ```
 
 ### Practical notes
 
@@ -141,7 +156,7 @@ Wire the SRR sensor using **`J12`** (**red** to `VDD`, **black** to `GND`) and *
 
 ### Wiring & assembly
 
-![Raspberry Pi online control with USB LTE modem and power bank in weatherproof box](images/rpi-online-control.jpg)
+<img src="images/rpi-online-control.jpg" alt="Raspberry Pi online control with USB LTE modem and power bank in weatherproof box" width="460">
 
 ### Practical notes
 
@@ -156,7 +171,11 @@ Wire the SRR sensor using **`J12`** (**red** to `VDD`, **black** to `GND`) and *
 
 The compact units (RAK Link.One and RAK4631 + RAK19007) require a standalone **SportIdent SRR sensor** module (not the USB dongle). You can either buy one from any SportIdent distributor or make one yourself from an old USB SRR dongle.
 
-<!-- TODO: add better photo comparing standalone SRR sensor module vs USB SRR dongle -->
+<img src="https://www.sportident.cz/_data/obrazky/obr_40458_2.jpg" alt="SportIdent SRR module for developers (item 11146)" width="360">
+
+*Source: [SPORTident CZ — SRR module for developers (11146)](https://www.sportident.cz/view.php?Page=Detail&Zbozi=40458).*
+
+<!-- TODO: add photo comparing standalone SRR sensor module vs USB SRR dongle -->
 <!-- ![SportIdent USB SRR dongle next to standalone SRR sensor module](images/srr-sensor.jpg) -->
 
 ### Making an SRR sensor from an old USB SRR dongle
