@@ -171,7 +171,7 @@ Wire the SRR sensor using **`J12`** (**red** to `VDD`, **black** to `GND`) and *
 
 The compact units (RAK Link.One and RAK4631 + RAK19007) require a standalone **SportIdent SRR sensor** module (not the USB dongle). You can either buy one from any SportIdent distributor or make one yourself from an old USB SRR dongle.
 
-<img src="https://www.sportident.cz/_data/obrazky/obr_40458_2.jpg" alt="SportIdent SRR module for developers (item 11146)" width="360">
+<img src="images/srr-module.jpg" alt="SportIdent SRR module for developers (item 11146)" width="360">
 
 *Source: [SPORTident CZ — SRR module for developers (11146)](https://www.sportident.cz/view.php?Page=Detail&Zbozi=40458).*
 
