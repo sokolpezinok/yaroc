@@ -27,7 +27,6 @@ dependencies = [
   'aiohttp==3.14.*',
   'aiomqtt==2.5.*',
   'dbus-fast==5.2.*; platform_system == "Linux"',
-  'dependency-injector==4.48.*',
   'protobuf==7.35.*',
   'psutil==7.2.*',
   'pyserial-asyncio==0.6',
