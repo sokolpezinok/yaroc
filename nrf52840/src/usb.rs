@@ -3,7 +3,7 @@ use embassy_executor::Spawner;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Timer};
 use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
-use embassy_usb::{Builder, UsbDevice};
+use embassy_usb::{Builder, UsbDevice, msos};
 use embassy_usb_dfu::application::{DfuAttributes, DfuState, Handler, usb_dfu};
 use static_cell::StaticCell;
 
@@ -34,15 +34,18 @@ pub async fn usb_task(mut usb: UsbDevice<'static, UsbDriver>) -> ! {
 static CONFIG_DESCRIPTOR: StaticCell<[u8; 256]> = StaticCell::new();
 static BOS_DESCRIPTOR: StaticCell<[u8; 256]> = StaticCell::new();
 static CONTROL_BUF: StaticCell<[u8; 128]> = StaticCell::new();
-static MSOS_DESCRIPTOR: StaticCell<[u8; 128]> = StaticCell::new();
+static MSOS_DESCRIPTOR: StaticCell<[u8; 256]> = StaticCell::new();
 static MAIN_STATE: StaticCell<State<'static>> = StaticCell::new();
 static LOG_STATE: StaticCell<State<'static>> = StaticCell::new();
 static DFU_STATE: StaticCell<DfuState<DfuRuntimeHandler>> = StaticCell::new();
 const PACKET_LEN: u16 = 64;
+const MSOS_VENDOR_CODE: u8 = 0x01;
+const DFU_RUNTIME_GUID: &str = "{7C6A5B8E-3D4F-4E2A-9B1C-8A7D6E5F4C3B}";
 
 fn builder(driver: UsbDriver) -> Builder<'static, UsbDriver> {
     // TODO: figure out how to pick vendor and product ID
     let mut config = embassy_usb::Config::new(0xc0de, 0xcafe);
+    config.device_release = 0x0020;
     config.manufacturer = Some("Sokol Pezinok");
     config.product = Some("Yaroc USB Serial");
 
@@ -67,6 +70,7 @@ impl Usb {
     /// Creates a new `Usb` instance.
     pub fn new(driver: UsbDriver) -> Self {
         let mut builder = builder(driver);
+        builder.msos_descriptor(msos::windows_version::WIN8_1, MSOS_VENDOR_CODE);
         let state = MAIN_STATE.init(State::new());
         let logger_state = LOG_STATE.init(State::new());
         let main_class = CdcAcmClass::new(&mut builder, state, PACKET_LEN);
@@ -76,7 +80,13 @@ impl Usb {
             DfuAttributes::WILL_DETACH,
             Duration::from_millis(1000),
         ));
-        usb_dfu(&mut builder, dfu_state, |_| {});
+        usb_dfu(&mut builder, dfu_state, |func| {
+            func.msos_feature(msos::CompatibleIdFeatureDescriptor::new("WINUSB", ""));
+            func.msos_feature(msos::RegistryPropertyFeatureDescriptor::new(
+                "DeviceInterfaceGUIDs",
+                msos::PropertyData::RegMultiSz(&[DFU_RUNTIME_GUID]),
+            ));
+        });
         let device = builder.build();
 
         Self {
