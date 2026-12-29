@@ -130,11 +130,13 @@ A factory RAK Link.One ships with the Adafruit UF2 bootloader and Nordic SoftDev
 Once the YAROC bootloader is installed, future firmware updates use `dfu-util`:
 
 1. Download `yaroc-nrf52840-X.Y.Z.bin` from [GitHub Releases](https://github.com/sokolpezinok/yaroc/releases).
-2. On Linux, optionally install a `udev` rule so `dfu-util` works without `sudo`:
-   ```sh
-   echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="c0de", ATTR{idProduct}=="cafe", MODE="0666"' | sudo tee /etc/udev/rules.d/70-yaroc-dfu.rules
-   sudo udevadm control --reload-rules && sudo udevadm trigger
-   ```
+2. Install `dfu-util`:
+   - **Linux**: install via your package manager (e.g., `sudo apt install dfu-util`), and optionally add a `udev` rule so `dfu-util` works without `sudo`:
+     ```sh
+     echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="c0de", ATTR{idProduct}=="cafe", MODE="0666"' | sudo tee /etc/udev/rules.d/70-yaroc-dfu.rules
+     sudo udevadm control --reload-rules && sudo udevadm trigger
+     ```
+   - **Windows**: run `winget install dfu-util.dfu-util` (or download from [dfu-util.sourceforge.net](https://dfu-util.sourceforge.net/)). Windows 10/11 automatically binds the WinUSB driver via MS OS 2.0 descriptors—no manual Zadig setup is required.
 3. Flash the new firmware while the device is running (it detaches into the bootloader automatically, swaps the image, and rolls back automatically on startup crash/hang):
    ```sh
    dfu-util -d c0de:cafe -a 0 -D yaroc-nrf52840-X.Y.Z.bin
