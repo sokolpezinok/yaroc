@@ -133,16 +133,18 @@ pub fn format_node_info(info: &NodeInfo) -> String {
 
 /// Reads and parses a TOML configuration file and applies it to the connected device.
 fn configure<S: Read + Write + SetTimeout>(
-    config: &Path,
+    config: Option<&Path>,
     client: &mut UsbDeviceClient<S>,
 ) -> Result<(), String> {
-    let config_path = crate::config::find_config_file(config);
+    let config_path = match config {
+        Some(explicit) => explicit.to_path_buf(),
+        None => crate::config::find_config_file(Path::new("nrf52840.toml")),
+    };
     let config_str = std::fs::read_to_string(&config_path)
         .map_err(|e| format!("Unable to read config file {}: {e}", config_path.display()))?;
     let parsed_config: Config = toml::from_str(&config_str)
         .map_err(|e| format!("Unable to parse config file {}: {e}", config_path.display()))?;
-    client.apply_config(parsed_config);
-    Ok(())
+    client.apply_config(parsed_config)
 }
 
 /// Executes a parsed CLI [`Command`] against a connected [`UsbDeviceClient`], writing any
@@ -171,7 +173,7 @@ where
             info!("Flash erase successful");
             Ok(())
         }
-        Command::Configure { config } => configure(&config, client),
+        Command::Configure { config } => configure(config.as_deref(), client),
         Command::DumpLogs { log_type } => match log_type {
             LogType::Mch { gpx } => {
                 let responses = client
@@ -194,8 +196,7 @@ where
                     .stream_modem_logs()
                     .map_err(|e| format!("Failed to get LoggedAtResponse logs: {e}"))?;
                 info!("Awaiting logs from the device");
-                dump_logged_at_response_logs(responses);
-                Ok(())
+                dump_logged_at_response_logs(responses)
             }
             LogType::Punches => {
                 let responses = client
@@ -220,6 +221,48 @@ where
     }
 }
 
+/// Connects to the first candidate serial port that completes the YAROC USB handshake
+/// and executes `command`, writing output to `out`.
+pub fn run_cli<S, W, F>(
+    candidates: &[String],
+    command: Command,
+    mut open_port: F,
+    out: &mut W,
+) -> Result<(), String>
+where
+    S: Read + Write + SetTimeout,
+    W: Write,
+    F: FnMut(&str) -> Result<S, String>,
+{
+    if candidates.is_empty() {
+        return Err("No candidate serial ports provided".to_owned());
+    }
+    let mut errors = Vec::new();
+    for port in candidates {
+        info!("Opening serial port {port}");
+        let serial = match open_port(port) {
+            Ok(s) => s,
+            Err(e) => {
+                errors.push(e);
+                continue;
+            }
+        };
+        let mut client = UsbDeviceClient::new(serial);
+        match client.handshake() {
+            Ok(protocol_version) => {
+                info!("Connected to YAROC device on {port} (protocol v{protocol_version})");
+                return execute_command(&mut client, command, protocol_version, out);
+            }
+            Err(e) => {
+                errors.push(format!(
+                    "USB handshake failed on {port}, you probably selected the wrong device: {e}"
+                ));
+            }
+        }
+    }
+    Err(errors.join("; "))
+}
+
 /// Python entrypoint for the `yaroc` CLI tool.
 #[pyfunction]
 pub fn yaroc_cli() {
@@ -239,27 +282,21 @@ pub fn yaroc_cli() {
         PyResult::Ok(())
     });
 
-    info!("Opening serial port {}", args.port);
-    let serial = tokio_serial::new(&args.port, 112800)
-        .timeout(Duration::from_millis(1500))
-        .open_native()
-        .expect("Unable to open serial port");
-    let mut client = UsbDeviceClient::new(serial);
-
-    let protocol_version = match client.handshake() {
-        Ok(version) => {
-            info!("Connected to YAROC device (protocol v{version})");
-            version
-        }
-        Err(e) => {
-            error!("USB handshake failed, you probably selected the wrong device: {e}");
-            return;
-        }
-    };
-
+    let candidates = vec![args.port];
     let mut stdout = std::io::stdout();
-    if let Err(err) = execute_command(&mut client, args.command, protocol_version, &mut stdout) {
+    if let Err(err) = run_cli(
+        &candidates,
+        args.command,
+        |port| {
+            tokio_serial::new(port, 112800)
+                .timeout(Duration::from_millis(1500))
+                .open_native()
+                .map_err(|e| format!("Unable to open serial port {port}: {e}"))
+        },
+        &mut stdout,
+    ) {
         error!("{err}");
+        std::process::exit(1);
     }
 }
 
@@ -347,13 +384,50 @@ mod tests {
         let res = execute_command(
             &mut client,
             Command::Configure {
-                config: temp_path.clone(),
+                config: Some(temp_path.clone()),
             },
             1,
             &mut out,
         );
         let _ = std::fs::remove_file(&temp_path);
         res.unwrap();
+    }
+
+    #[test]
+    fn test_execute_command_configure_explicit_missing_does_not_fallback() {
+        let xdg_dir = std::env::temp_dir().join("yaroc_cli_test_no_fallback_xdg");
+        let yaroc_dir = xdg_dir.join("yaroc");
+        std::fs::create_dir_all(&yaroc_dir).unwrap();
+        let xdg_cfg = yaroc_dir.join("explicit_missing.toml");
+        std::fs::write(&xdg_cfg, "[modem]\napn = \"wrong.apn\"\n").unwrap();
+
+        unsafe {
+            std::env::set_var("XDG_CONFIG_HOME", &xdg_dir);
+        }
+
+        let missing_path = std::env::temp_dir()
+            .join("yaroc_cli_nonexistent_dir")
+            .join("explicit_missing.toml");
+        let stream = MockSerialStream::new(encode_responses(&[UsbResponse::Ok, UsbResponse::Ok]));
+        let mut client = UsbDeviceClient::new(stream);
+        let mut out = Vec::new();
+
+        let err = execute_command(
+            &mut client,
+            Command::Configure {
+                config: Some(missing_path.clone()),
+            },
+            1,
+            &mut out,
+        )
+        .unwrap_err();
+
+        unsafe {
+            std::env::remove_var("XDG_CONFIG_HOME");
+        }
+        let _ = std::fs::remove_dir_all(&xdg_dir);
+
+        assert!(err.contains("explicit_missing.toml"));
     }
 
     #[test]
@@ -564,5 +638,33 @@ mod tests {
         assert_eq!(format_uptime(65), "1m 5s");
         assert_eq!(format_uptime(3661), "1h 1m 1s");
         assert_eq!(format_uptime(90061), "1d 1h 1m 1s");
+    }
+
+    #[test]
+    fn test_run_cli_open_port_error_returns_err() {
+        let ports = vec!["/dev/ttyACM0".to_owned()];
+        let mut out = Vec::new();
+        let err = run_cli(
+            &ports,
+            Command::NodeInfo,
+            |_| -> Result<MockSerialStream, String> { Err("permission denied".to_owned()) },
+            &mut out,
+        )
+        .unwrap_err();
+        assert!(err.contains("permission denied"));
+    }
+
+    #[test]
+    fn test_run_cli_handshake_error_returns_err() {
+        let ports = vec!["/dev/ttyACM0".to_owned()];
+        let mut out = Vec::new();
+        let err = run_cli(
+            &ports,
+            Command::NodeInfo,
+            |_| Ok(MockSerialStream::new(Vec::new())),
+            &mut out,
+        )
+        .unwrap_err();
+        assert!(err.contains("USB handshake failed"));
     }
 }

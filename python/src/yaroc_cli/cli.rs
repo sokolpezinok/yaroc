@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser, Debug)]
+#[command(version)]
 pub struct Args {
     #[arg(short, long)]
     pub port: String,
@@ -24,13 +25,15 @@ pub enum Command {
     EraseFlash,
 
     /// Configure modem and device settings
+    #[command(alias = "config")]
     Configure {
-        #[arg(short, long, default_value = "nrf52840.toml")]
-        config: PathBuf,
+        /// Path to configuration file (default: searches ./nrf52840.toml, then platform config directory)
+        #[arg(short, long)]
+        config: Option<PathBuf>,
     },
 
     /// Dump device logs
-    #[command(name = "dump-logs")]
+    #[command(name = "dump-logs", alias = "dump")]
     DumpLogs {
         #[command(subcommand)]
         log_type: LogType,
@@ -81,7 +84,7 @@ mod tests {
         assert_eq!(
             args_config.command,
             Command::Configure {
-                config: PathBuf::from("my_config.toml")
+                config: Some(PathBuf::from("my_config.toml"))
             }
         );
 
@@ -89,9 +92,7 @@ mod tests {
             Args::parse_from(["test_bin", "--port", "/dev/ttyACM0", "configure"]);
         assert_eq!(
             args_config_default.command,
-            Command::Configure {
-                config: PathBuf::from("nrf52840.toml")
-            }
+            Command::Configure { config: None }
         );
     }
 
@@ -151,5 +152,25 @@ mod tests {
         let args_alias = Args::parse_from(["test_bin", "-p", "/dev/ttyACM0", "info"]);
         assert_eq!(args_alias.port, "/dev/ttyACM0");
         assert_eq!(args_alias.command, Command::NodeInfo);
+    }
+
+    #[test]
+    fn test_args_parsing_aliases() {
+        let args_config = Args::parse_from(["test_bin", "-p", "/dev/ttyACM0", "config"]);
+        assert_eq!(args_config.command, Command::Configure { config: None });
+
+        let args_dump = Args::parse_from(["test_bin", "-p", "/dev/ttyACM0", "dump", "punches"]);
+        assert_eq!(
+            args_dump.command,
+            Command::DumpLogs {
+                log_type: LogType::Punches
+            }
+        );
+    }
+
+    #[test]
+    fn test_args_version_flag() {
+        let err = Args::try_parse_from(["test_bin", "--version"]).unwrap_err();
+        assert_eq!(err.kind(), clap::error::ErrorKind::DisplayVersion);
     }
 }

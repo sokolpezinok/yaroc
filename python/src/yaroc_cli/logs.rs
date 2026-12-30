@@ -191,7 +191,7 @@ pub fn decode_logged_at_response(buf: &[u8]) -> Result<LoggedAtResponse, String>
 }
 
 /// Iterates over streamed [`UsbResponse::LoggedAtResponseLog`] frames and logs each decoded entry.
-pub fn dump_logged_at_response_logs<I>(responses: I)
+pub fn dump_logged_at_response_logs<I>(responses: I) -> Result<(), String>
 where
     I: IntoIterator<Item = Result<UsbResponse, String>>,
 {
@@ -205,11 +205,11 @@ where
             }
             Ok(r) => warn!("Unexpected response: {r:?}"),
             Err(e) => {
-                error!("Error reading log: {e}");
-                break;
+                return Err(format!("Error reading log: {e}"));
             }
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -372,7 +372,8 @@ mod tests {
             Err("mock read error".to_string()),
         ];
 
-        dump_logged_at_response_logs(responses);
+        let err = dump_logged_at_response_logs(responses).unwrap_err();
+        assert!(err.contains("mock read error"));
     }
 
     #[test]
@@ -423,6 +424,13 @@ mod tests {
         let responses = vec![Err("usb read timeout".to_string())];
         let mut csv_buf = Vec::new();
         let err = write_punch_logs_to_csv(responses, &mut csv_buf).unwrap_err();
+        assert!(err.contains("usb read timeout"));
+    }
+
+    #[test]
+    fn test_dump_logged_at_response_logs_propagates_stream_error() {
+        let responses = vec![Err("usb read timeout".to_string())];
+        let err = dump_logged_at_response_logs(responses).unwrap_err();
         assert!(err.contains("usb read timeout"));
     }
 }
