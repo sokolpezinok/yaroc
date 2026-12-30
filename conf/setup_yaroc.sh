@@ -46,6 +46,33 @@ if [ -f /etc/meshtasticd/available.d/lora-RAK6421-13300-slot2.yaml ]; then
   ln -sf /etc/meshtasticd/available.d/lora-RAK6421-13300-slot2.yaml /etc/meshtasticd/config.d/
 fi
 
+# Tune CPU governor and meshtasticd scheduling/startup to avoid SPI init races and missed RX_DONE interrupts
+cat <<'EOF' > /etc/systemd/system/cpu-performance.service
+[Unit]
+Description=Set CPU scaling governor to performance
+Before=meshtasticd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'for gov in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do [ -w "$gov" ] && echo performance > "$gov" || true; done'
+EOF
+
+mkdir -p /etc/systemd/system/meshtasticd.service.d
+cat <<'EOF' > /etc/systemd/system/meshtasticd.service.d/override.conf
+[Unit]
+Wants=systemd-udev-settle.service cpu-performance.service
+After=local-fs.target systemd-modules-load.service systemd-udev-settle.service network.target cpu-performance.service
+
+[Service]
+ExecStartPre=/bin/sh -c '[ "$(cut -d. -f1 /proc/uptime)" -lt 30 ] && sleep 15 || true'
+Nice=-20
+CPUSchedulingPolicy=rr
+CPUSchedulingPriority=50
+Restart=on-failure
+RestartSec=10
+EOF
+
 
 echo "Installing uv and $YAROC_SPEC for pi user..."
 runuser -u pi -- bash -c '
