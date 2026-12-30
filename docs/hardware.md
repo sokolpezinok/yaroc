@@ -71,7 +71,7 @@ Wire the SRR sensor to the **RAK19007 `J12`** header (**red** to `VDD`, **black*
 - SportIdent SRR sensor (the standalone sensor module, **not** the USB dongle version — see [Section 6](#6-sportident-srr-sensors) for pictures and how to convert a USB dongle)
 - 3.7 V LiPo battery, size **603450** (6×34×50 mm, ~1200 mAh) with a **`JST-PH 2.0`** connector <!-- TODO: add verified EU shop link with JST-PH 2.0 plug -->; double-check `JST-PH 2.0` connector and polarity before plugging in
 - *Optional:* [RAK12500 GPS module](https://store.rakwireless.com/products/rak12500-wisblock-gnss-location-module) for LoRa signal/range testing before the competition
-- *Optional:* [RAK13002 IO module](https://store.rakwireless.com/products/rak13002-wisblock-io-module) ([docs](https://docs.rakwireless.com/Product-Categories/WisBlock/RAK13002/Overview/)) — breaks out `UART0` (pins 19/20) so you can use the GPS module at the same time as the SRR sensor
+- *Optional:* [RAK13002 IO module](https://store.rakwireless.com/products/rak13002-wisblock-io-module) ([docs](https://docs.rakwireless.com/Product-Categories/WisBlock/RAK13002/Overview/)) — breaks out `UART0` (pins 19/20) so you can use the GPS module at the same time as the SRR sensor (requires updating `serial.rxd`/`serial.txd` in Meshtastic — see [README](../README.md#rak4631))
 
 ### Wiring & assembly
 
@@ -102,8 +102,8 @@ Wire the SRR sensor using **`J12`** (**red** to `VDD`, **black** to `GND`) and *
 
 ### What you need
 
-- [Raspberry Pi](https://rpishop.cz/) (Model 2 or 3 recommended; Models 4 and 5 also work but draw more power)
-- *Optional:* [Waveshare 2.66" e-Paper Module](https://www.waveshare.com/2.66inch-e-paper-module.htm?srsltid=AfmBOoomFRnIrLDNmAqFSNwTLLluj7piMe67DC6wXiycHHUCPPDH4UsE) (install with `yaroc[display]`)
+- [Raspberry Pi](https://rpishop.cz/raspberry-pi-3b/896-raspberry-pi-3-model-b-plus-64-bit-1gb-ram.html) (Model 2 or 3 recommended; Models 4 and 5 also work but draw more power)
+- *Optional:* [Waveshare 2.66" e-Paper Module](https://www.waveshare.com/2.66inch-e-paper-module.htm) (install with `yaroc[display]`)
 - [Waveshare CP2102 USB UART Board (Type A)](https://www.waveshare.com/cp2102-usb-uart-board-type-a.htm)
 - microSD card (at least 4 GiB; 8 GiB recommended)
 - Powered directly over USB from the readout computer, via the Waveshare USB UART board
@@ -146,7 +146,7 @@ Wire the SRR sensor using **`J12`** (**red** to `VDD`, **black** to `GND`) and *
 
 ### What you need
 
-- [Raspberry Pi](https://rpishop.cz/raspberry-pi-2b/5584-recyberry-raspberry-pi-2-model-b-1gb-ram-v11.html) (Model 2 or 3 — or an existing ROC unit's Pi)
+- [Raspberry Pi](https://rpishop.cz/raspberry-pi-3b/896-raspberry-pi-3-model-b-plus-64-bit-1gb-ram.html) (Model 2 or 3 — a used board or an existing ROC unit's Pi works great)
 - SportIdent USB SRR dongle
 - Connectivity option (pick one):
   - USB LTE modem (e.g. Huawei E3372), **or**
@@ -212,12 +212,12 @@ Running **5–10 competitions per year** at up to **0.5 MiB each** uses only **2
 | Region | Provider | Verified | Technologies | Est. cost (2.5–5 MiB / year) & notes |
 | :--- | :--- | :--- | :--- | :--- |
 | **Czech Republic** | [Vodafone IoT Easy Connect](https://www.ioteasyconnect.cz/) | ✅ | NB-IoT / LTE-M | **~45 Kč/year** (prepaid 449 Kč ex. VAT for 1 GB + 250 SMS / 10 years; no monthly fee; Czech IČO required). <!-- TODO: add APN / roaming notes --> |
-| **Germany** | [Vodafone Business IoT Easy Connect](https://www.vodafone.de/business/internet-of-things/iot-easy-connect.html) | ✅ | NB-IoT / LTE-M | Prepaid, no monthly fee, up to 10-year validity (e.g. 750 MB + 250 SMS); business registration required. <!-- TODO: add exact EUR price / APN / roaming notes --> |
+| **Germany** | [Vodafone Business IoT Easy Connect](https://www.vodafone.de/business/internet-of-things/iot-easy-connect.html) | ✅ | NB-IoT / LTE-M | **~1.30 €/year** (prepaid 12.99 € ex. VAT for 750 MB + 250 SMS / 10 years; no monthly fee; business registration required). <!-- TODO: add APN notes --> |
 | **Slovakia** | [Orange Slovakia](https://www.orange.sk/) | ✅ | LTE-M / NB-IoT | **~3–4 €/year** on *IoT Connect* (LTE-M: 0.26 €/mo incl. VAT + 0.25 €/MB, 1.02 € activation) or **~14.76 €/year** on *NB-IoT Smart* (1.23 €/mo incl. VAT, 1.02 € activation). <!-- TODO: add direct link to IoT plans & APN notes --> |
 | **United Kingdom** | [InfiSIM](https://www.infisim.com/) | Not verified | NB-IoT / LTE-M (also 4G/5G) | **~£1.30/year** (prepaid £5.00 for 500 MB / 5 years + £1.50 SIM fee, ex. VAT; no monthly fee). |
-| **Sweden** | [1NCE](https://1nce.com/) | Not verified | LTE-M / NB-IoT (also 4G) | **~1.20 €/year** (12 € flat for 10 years, 500 MB + 250 SMS). Local carriers (Telia/Tele2) are quote-based B2B plans; check 1NCE's live coverage list for exact LTE-M/NB-IoT partner status. |
-| **Norway** | [1NCE](https://1nce.com/) | Not verified | LTE-M / NB-IoT (also 4G) | **~1.20 €/year** (12 € flat for 10 years, 500 MB + 250 SMS). Local carriers (Telenor/Com4) are quote-based B2B plans; check 1NCE's live coverage list for exact LTE-M/NB-IoT partner status. |
-| **Finland** | [1NCE](https://1nce.com/) | Not verified | LTE-M / NB-IoT (also 4G) | **~1.20 €/year** (12 € flat for 10 years, 500 MB + 250 SMS). Local carriers (Telia/Elisa) require B2B contracts; check 1NCE's live coverage list for exact LTE-M/NB-IoT partner status. |
+| **Sweden** | [1NCE](https://1nce.com/) | Not verified | LTE-M / NB-IoT (also 4G) | **~1.20 €/year** (12 € flat for 10 years, 500 MB + 250 SMS). Local carriers (Telia/Tele2) are quote-based B2B plans; check [1NCE's coverage list](https://www.1nce.com/en-eu/1nce-connect/coverage). |
+| **Norway** | [1NCE](https://1nce.com/) | Not verified | LTE-M / NB-IoT (also 4G) | **~1.20 €/year** (12 € flat for 10 years, 500 MB + 250 SMS). Local carriers (Telenor/Com4) are quote-based B2B plans; check [1NCE's coverage list](https://www.1nce.com/en-eu/1nce-connect/coverage). |
+| **Finland** | [1NCE](https://1nce.com/) | Not verified | LTE-M / NB-IoT (also 4G) | **~1.20 €/year** (12 € flat for 10 years, 500 MB + 250 SMS). Local carriers (Telia/Elisa) require B2B contracts; check [1NCE's coverage list](https://www.1nce.com/en-eu/1nce-connect/coverage). |
 
 > [!NOTE]
 > Only the **Czech Republic**, **Germany**, and **Slovakia** entries above have been tested in the field. If you try one of the unverified SIM cards (or another provider in your country), please report back whether you are happy with it so we can update this table.
