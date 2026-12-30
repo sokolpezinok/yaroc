@@ -24,6 +24,24 @@ It's as if [ROC](https://roc.olresultat.se) and [jSh.radio](http://radio.jsh.de)
 * **Open-source**
 
 
+# How It Works
+
+```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 35, 'rankSpacing': 40, 'padding': 18, 'htmlLabels': true}}}%%
+flowchart LR
+    ctrl["<b>Online / Radio Control</b>"]
+    net["<b>Transport</b><br/>Cellular network · LoRa (radio) mesh"]
+    finish["<b>Finish Area</b><br/>Raspberry Pi · Orienteerfeed.com connector"]
+    timing["<b>Timing Software</b><br/>MeOS · QuickEvent · OLA<br/>USB · ROC · SIRAP"]
+
+    ctrl --> net --> finish --> timing
+```
+
+1. **In the forest**: A SportIdent SRR sensor reads runner punches and sends them over cellular (RAK Link.One or Raspberry Pi`) or LoRa radio (Meshtastic).
+2. **In transit**: Cellular units publish punches over MQTT; LoRa units hop across the Meshtastic mesh to either a finish-area LoRa HAT/USB node or a phone/gateway bridging to MQTT.
+3. **At the finish**: `yarocd` collects punches from MQTT, USB, or `meshtasticd`, and forwards punches to your timing software over USB serial, ROC and SIRAP.
+
+
 # Etymology
 
 YAROC is pronounced phonetically as **"jarok"** (/'jarɔk/), which is the Slovak word for a small ditch or minor water channel. 
@@ -39,7 +57,7 @@ Here is a short list of recommended setups:
 
 * **Finish Area, running `yarocd`**: [Raspberry Pi](https://rpishop.cz/) with a [Waveshare 2.66inch e-Paper Module](https://www.waveshare.com/2.66inch-e-paper-module.htm?srsltid=AfmBOoomFRnIrLDNmAqFSNwTLLluj7piMe67DC6wXiycHHUCPPDH4UsE) and a [Waveshare CP2102 USB UART Board (Type A)](https://www.waveshare.com/cp2102-usb-uart-board-type-a.htm) to display status and receive punches via USB (directly to MeOS, QuickEvent, etc.). Optionally, include a [RAK6421 Raspberry Pi HAT](https://store.rakwireless.com/products/wisblock-adapter-board-raspberry-pi-rak6421) + [RAK13300](https://store.rakwireless.com/products/rak13300-wisblock-lpwan) to listen to Meshtastic punches directly in `yarocd`.
 * **Online Controls (NB-IoT/LTE-M variant), running YAROC nRF52840 firmware**: [RAK Link.One](https://store.rakwireless.com/products/link-one-lte-m-nb-iot-lorawan-device-based-on-nrf52840-sx1262-and-bg77-arduino-ide-compatible?variant=42659406446790) (EU868 for Europe, US915 for the US; or the variant matching your region) with Unify Enclosure, and a SportIdent SRR sensor connected to the RAK19007 base board UART pins. We recommend using a hybrid LTE-M / NB-IoT SIM card if available. Flashing is done directly over USB (no debug probe required).
-* **Online Controls (LTE/USB Modem or NB-IoT HAT), running `send-punch`**: [Raspberry Pi](https://rpishop.cz/raspberry-pi-2b/5584-recyberry-raspberry-pi-2-model-b-1gb-ram-v11.html) with a USB modem (e.g. Huawei E3372) or a [SIM7020 NB-IoT](https://www.waveshare.com/sim7020e-nb-iot-hat.htm) modem. SportIdent USB SRR dongle in the USB port. We recommend using Raspbery Pi Model 2 (doesn't have Wi-Fi) or Model 3 (has Wi-Fi). Higher models 4 and 5 are unnecessarily power-hungry.
+* **Online Controls (LTE/USB Modem or NB-IoT HAT), running `send-punch`**: [Raspberry Pi](https://rpishop.cz/raspberry-pi-2b/5584-recyberry-raspberry-pi-2-model-b-1gb-ram-v11.html) with a USB modem (e.g. Huawei E3372) or a [SIM7020 NB-IoT](https://www.waveshare.com/sim7020e-nb-iot-hat.htm) modem. SportIdent USB SRR dongle in the USB port. We recommend using Raspberry Pi Model 2 (doesn't have Wi-Fi) or Model 3 (has Wi-Fi). Higher models 4 and 5 are unnecessarily power-hungry.
 * **Radio Controls (LoRa / radio), running Meshtastic**: [RAK4631 + RAK19007 (Meshtastic Starter Kit)](https://store.rakwireless.com/products/wisblock-meshtastic-starter-kit) (EU868 for Europe, US915 for the US; or the variant matching your region) inside a [Unify Enclosure 100x75x38mm with solar panel](https://store.rakwireless.com/products/unify-enclosure-ip65-100x75x38-solar?variant=42533523587270), with a SportIdent SRR sensor connected to the RAK19007 base board UART pins. Optionally, include a [RAK12500 GPS module](https://store.rakwireless.com/products/rak12500-wisblock-gnss-location-module) for LoRa signal testing before the competition.
 
 
@@ -73,6 +91,7 @@ The tables below summarize the maturity and field-testing status of different co
 | **MQTT Client** | `send-punch`, nRF52840 | 🟢 Stable | Publishes punches to MQTT brokers using SIM7020 or Quectel BG77 modems. Well tested over 2+ seasons. |
 | **Serial / USB Output** | `yarocd` | 🟢 Stable | Outputs punches to timing software (MeOS, QuickEvent, etc.) via USB UART. |
 | **SIRAP Output** | `yarocd` | 🟡 Beta | Implemented SIRAP client protocol; not well tested, use with caution. |
+| **MeOS (MOP) Output** | `yarocd` | 🟡 Beta | Publishes splits using the MeOS Online Protocol (MOP); under active testing. |
 
 
 # Installation on a Raspberry Pi or a PC
@@ -106,6 +125,9 @@ pip install yaroc
 # or for beta versions:
 pip install --pre yaroc
 ```
+
+> [!WARNING]
+> If you use the prebuilt Raspberry Pi image, SSH is enabled with default user `pi` and password `yaroc` and sample configs are installed in `/home/pi/.config/yaroc/`. Change the `pi` password (`passwd`) before connecting the Pi to a shared race network.
 
 # Installation on RAK devices
 
@@ -207,6 +229,7 @@ A template configuration is available at [conf/nrf52840.toml.example](https://gi
 
 ```toml
 minicallhome_interval = 30           # Mini-call-home status interval in seconds
+# srr_rx_pin = "scl"                 # SRR UART RX pin on RAK19007: "scl" (default), "sda", or "ain1"
 
 [modem]
 apn = "internet.iot"   # The APN of your SIM card
@@ -227,44 +250,63 @@ port = 1883
 packet_timeout = 35                  # Packet transmission timeout in seconds
 ```
 
+> [!WARNING]
+> The default `broker.emqx.io` broker is a shared public server—anyone can read or publish on `yar/...` topics. For real competitions, use your own MQTT broker with `username` and `password`.
+
 ### Running the `yaroc` command
 
-Connect the RAK Link.One board to your computer via USB, specify the serial port `--port` (or `-p`), and run one of the subcommands:
+Connect the RAK Link.One board to your computer via USB and run one of the subcommands. When a single YAROC device is plugged in, the serial port is auto-detected; pass `--port` (or `-p`) when multiple devices are connected or if auto-detection doesn't match your port:
 
-#### 1. Configure device (`configure` or `config`)
+#### 1. Erase internal flash (`erase-flash` or `erase`)
+Erase internal flash storage on the device. This might be necessary after or before a firmware update (for example, if the flash format changes):
+
+```sh
+yaroc erase-flash
+```
+
+#### 2. Check device status (`node-info` or `info`)
+Show MAC address, firmware versions, cellular/MQTT connection state, signal strength, battery voltage, CPU temperature, and uptime:
+
+```sh
+yaroc node-info
+# Or specify the serial port explicitly:
+yaroc -p /dev/ttyACM0 info
+```
+
+#### 3. Configure device (`configure` or `config`)
 Transmit modem, MQTT, and device parameters from a configuration file (defaults to `nrf52840.toml` in current directory or config path):
 
 ```sh
-yaroc --port /dev/ttyACM0 configure
-# Or specify a custom config file path:
+yaroc configure
+# Or specify a custom config file path and serial port:
 yaroc -p /dev/ttyACM0 configure --config /path/to/custom-config.toml
 ```
 
-#### 2. Dump logs (`dump-logs` or `dump`)
+#### 4. Export current configuration (`export-config`)
+Read the configuration currently stored in flash and print it as TOML:
+
+```sh
+yaroc export-config > nrf52840.toml
+```
+
+#### 5. Dump logs (`dump-logs` or `dump`)
 Fetch and print device logs:
 
 ```sh
 # Dump MiniCallHome status logs as CSV
-yaroc -p /dev/ttyACM0 dump-logs mch
+yaroc dump-logs mch
 
 # Dump MiniCallHome logs and geotag them with a GPX track file
-yaroc -p /dev/ttyACM0 dump-logs mch --gpx track.gpx
+yaroc dump-logs mch --gpx track.gpx
 
 # Dump modem (AT command) logs
-yaroc -p /dev/ttyACM0 dump-logs modem
+yaroc dump-logs modem
 
 # Dump punch logs as CSV
-yaroc -p /dev/ttyACM0 dump-logs punches
+yaroc dump-logs punches
 ```
 
-#### 3. Erase internal flash (`erase-flash` or `erase`)
-Erase internal flash storage on the device:
-
-```sh
-yaroc -p /dev/ttyACM0 erase-flash
-```
-
-For more details on available subcommands and options, run `yaroc --help` or `yaroc <subcommand> --help`.
+For more details on available subcommands and options, run `yaroc --help`, `yaroc --version`, or `yaroc <subcommand> --help`.
 
 ## Send punches using LoRa radio
 
@@ -307,7 +349,7 @@ Follow the official [Meshtastic documentation](https://meshtastic.org/docs/intro
 > [!WARNING]
 > This is not a bug, but a "feature" of some Meshtastic versions: the telemetry interval is scaled down to 60% for small meshes, so an interval of 5 minutes becomes 3 minutes in reality. To achieve a 5-minute update interval, set it to `500` instead of `300` (see [issue #8619](https://github.com/meshtastic/firmware/issues/8619)).
 
-3. Attach SportIdent's SRR module to a UART pin, a photo will be added later. Configure it using instructions below.
+3. Attach SportIdent's SRR module to a UART pin—see [Hardware Recommendations: Meshtastic Radio Control](docs/hardware.md#3-rak4631--rak19007--meshtastic-radio-control-lora) for wiring details—and configure it using the instructions below.
 
 4. Gateway/MQTT configuration: If you want to forward Meshtastic packets over the internet, at least one node in the mesh needs to be connected to the internet (usually via phone using Bluetooth) to bridge the packets to MQTT.
     1. [Enable MQTT](https://meshtastic.org/docs/configuration/module/mqtt/) in the Meshtastic settings, set the broker URL and root topic to `yar`.
@@ -371,6 +413,8 @@ interval = 8
 enable = true
 broker_url = "broker.emqx.io"
 broker_port = 1883
+# username = "username"
+# password = "password"
 
 [client.sim7020]
 # Use the Waveshare SIM7020 NB-IoT HAT (linked in Hardware Recommendations) connected via serial UART
@@ -390,8 +434,10 @@ watch_usb = true  # Defaults to false
 ```
 
 With a config file present, we are able to run `send-punch`:
-```
+```sh
 send-punch
+# Or specify a custom config file path / check version:
+send-punch --config /path/to/send-punch.toml
 ```
 
 
@@ -455,6 +501,8 @@ port = 10000
 With a config file present, we are able to run the YAROC daemon called `yarocd`:
 ```sh
 yarocd
+# Or specify a custom config file path / check version:
+yarocd --config /path/to/yarocd.toml
 ```
 
 ### Advanced: Listening to multiple MQTT servers
