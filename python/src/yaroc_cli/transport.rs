@@ -1,7 +1,7 @@
 //! Low-level USB serial framing and timeout handling for Postcard-encoded responses.
 
 use std::io::Read;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bytes::{Buf, BytesMut};
 use log::error;
@@ -51,15 +51,24 @@ impl<S> PostcardReader<S> {
 }
 
 impl<S: Read> PostcardReader<S> {
-    /// Reads and deserializes the next Postcard frame from the stream.
+    /// Reads and deserializes the next Postcard frame from the stream, stopping if
+    /// `deadline` is reached even while invalid bytes continue arriving.
     ///
     /// Returns `Ok(None)` if EOF is reached cleanly with no buffered trailing bytes,
-    /// or `Err` if an I/O error occurs or EOF is reached mid-frame.
-    fn read_one<T: serde::de::DeserializeOwned>(&mut self) -> Result<Option<T>, String> {
+    /// or `Err` if an I/O error occurs, EOF is reached mid-frame, or `deadline` expires.
+    fn read_one_with_deadline<T: serde::de::DeserializeOwned>(
+        &mut self,
+        deadline: Option<Instant>,
+    ) -> Result<Option<T>, String> {
         let mut temp_buf = [0u8; 1024];
         loop {
             if let Some(item) = self.parse_frame() {
                 return Ok(Some(item));
+            }
+            if let Some(limit) = deadline
+                && Instant::now() >= limit
+            {
+                return Err("Reading from USB serial timed out".to_owned());
             }
 
             let n = self
@@ -74,6 +83,10 @@ impl<S: Read> PostcardReader<S> {
             }
             self.buf.extend_from_slice(&temp_buf[..n]);
         }
+    }
+
+    fn read_one<T: serde::de::DeserializeOwned>(&mut self) -> Result<Option<T>, String> {
+        self.read_one_with_deadline(None)
     }
 
     /// Attempts to deserialize a single frame from the internal buffer.
@@ -111,6 +124,23 @@ impl<S: SetTimeout> PostcardReader<S> {
 }
 
 impl<S: Read + SetTimeout> PostcardReader<S> {
+    /// Reads the next [`UsbResponse`] frame within an overall wall-clock `timeout`,
+    /// preventing continuous non-protocol noise (e.g. a USB log port) from stalling forever.
+    pub fn read_next_response_with_timeout(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<Option<UsbResponse>, String> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            match self.read_one_with_deadline::<UsbResponse>(Some(deadline))? {
+                Some(UsbResponse::PartialOk(timeout_ms)) => {
+                    self.set_timeout(Duration::from_millis(timeout_ms as u64))?;
+                }
+                other => return Ok(other),
+            }
+        }
+    }
+
     /// Reads the next [`UsbResponse`] frame, automatically extending the stream timeout
     /// whenever a [`UsbResponse::PartialOk`] keep-alive is received.
     pub fn read_next_response(&mut self) -> Result<Option<UsbResponse>, String> {
@@ -283,5 +313,29 @@ mod tests {
         let stream = MockSerialStream::new(stream_bytes);
         let mut reader = PostcardReader::new(stream);
         assert_eq!(reader.read_next_response().unwrap(), Some(valid_resp));
+    }
+
+    struct InfiniteNoiseStream;
+
+    impl Read for InfiniteNoiseStream {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let noise = b"\x7f\x7e";
+            let n = buf.len().min(noise.len());
+            buf[..n].copy_from_slice(&noise[..n]);
+            Ok(n)
+        }
+    }
+
+    impl SetTimeout for InfiniteNoiseStream {
+        fn set_timeout(&mut self, _timeout: Duration) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn test_postcard_reader_read_response_with_deadline_stops_on_noise() {
+        let mut reader = PostcardReader::new(InfiniteNoiseStream);
+        let err = reader.read_next_response_with_timeout(Duration::from_millis(20)).unwrap_err();
+        assert!(err.contains("timed out"));
     }
 }

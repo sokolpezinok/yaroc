@@ -248,6 +248,7 @@ mod tests {
             serial_number: Some("12345".to_owned()),
             manufacturer: None,
             product: None,
+            interface: None,
         };
 
         let mut port = SerialPortInfo {

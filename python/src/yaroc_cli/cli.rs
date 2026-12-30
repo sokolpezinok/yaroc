@@ -5,8 +5,9 @@ use clap::{Parser, Subcommand};
 #[derive(Parser, Debug)]
 #[command(version)]
 pub struct Args {
+    /// Serial port (auto-detected if omitted)
     #[arg(short, long)]
-    pub port: String,
+    pub port: Option<String>,
 
     #[arg(long)]
     pub debug: bool,
@@ -66,7 +67,7 @@ mod tests {
     #[test]
     fn test_args_parsing_erase_flash() {
         let args_erase = Args::parse_from(["test_bin", "--port", "/dev/ttyACM0", "erase-flash"]);
-        assert_eq!(args_erase.port, "/dev/ttyACM0");
+        assert_eq!(args_erase.port.as_deref(), Some("/dev/ttyACM0"));
         assert_eq!(args_erase.command, Command::EraseFlash);
     }
 
@@ -80,7 +81,7 @@ mod tests {
             "--config",
             "my_config.toml",
         ]);
-        assert_eq!(args_config.port, "/dev/ttyACM0");
+        assert_eq!(args_config.port.as_deref(), Some("/dev/ttyACM0"));
         assert_eq!(
             args_config.command,
             Command::Configure {
@@ -139,18 +140,18 @@ mod tests {
     fn test_args_parsing_dump_config() {
         let args_dump_config =
             Args::parse_from(["test_bin", "--port", "/dev/ttyACM0", "export-config"]);
-        assert_eq!(args_dump_config.port, "/dev/ttyACM0");
+        assert_eq!(args_dump_config.port.as_deref(), Some("/dev/ttyACM0"));
         assert_eq!(args_dump_config.command, Command::ExportConfig);
     }
 
     #[test]
     fn test_args_parsing_node_info() {
         let args = Args::parse_from(["test_bin", "-p", "/dev/ttyACM0", "node-info"]);
-        assert_eq!(args.port, "/dev/ttyACM0");
+        assert_eq!(args.port.as_deref(), Some("/dev/ttyACM0"));
         assert_eq!(args.command, Command::NodeInfo);
 
         let args_alias = Args::parse_from(["test_bin", "-p", "/dev/ttyACM0", "info"]);
-        assert_eq!(args_alias.port, "/dev/ttyACM0");
+        assert_eq!(args_alias.port.as_deref(), Some("/dev/ttyACM0"));
         assert_eq!(args_alias.command, Command::NodeInfo);
     }
 
@@ -172,5 +173,12 @@ mod tests {
     fn test_args_version_flag() {
         let err = Args::try_parse_from(["test_bin", "--version"]).unwrap_err();
         assert_eq!(err.kind(), clap::error::ErrorKind::DisplayVersion);
+    }
+
+    #[test]
+    fn test_args_parsing_without_port() {
+        let args = Args::parse_from(["test_bin", "node-info"]);
+        assert_eq!(args.port, None);
+        assert_eq!(args.command, Command::NodeInfo);
     }
 }

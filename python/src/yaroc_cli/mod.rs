@@ -5,6 +5,7 @@ pub mod client;
 pub mod logs;
 pub mod transport;
 
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
@@ -12,6 +13,7 @@ use std::time::Duration;
 use clap::Parser as _;
 use log::{error, info};
 use pyo3::prelude::*;
+use serialport::{SerialPortInfo, SerialPortType};
 
 pub use cli::{Args, Command, LogType};
 pub use client::UsbDeviceClient;
@@ -21,6 +23,9 @@ pub use transport::SetTimeout;
 use crate::config::Config;
 use yaroc_common::status::{SignalStrength, voltage_to_percent};
 use yaroc_common::usb::{NodeConnectionState, NodeInfo};
+
+/// Known USB (VID, PID) pairs for YAROC nRF52840 devices.
+pub const YAROC_USB_VID_PIDS: &[(u16, u16)] = &[(0xc0de, 0xcafe)];
 
 const SIGNAL_STICKS: [&str; 5] = ["▁▁▁▁", "▂▁▁▁", "▂▄▁▁", "▂▄▆▁", "▂▄▆█"];
 
@@ -221,6 +226,93 @@ where
     }
 }
 
+/// Resolves the candidate serial port(s) for a YAROC device.
+///
+/// When `requested` is `Some`, uses that port directly. Otherwise filters `ports` by
+/// [`YAROC_USB_VID_PIDS`], deduplicates macOS `/dev/tty.*` vs `/dev/cu.*` pairs, selects
+/// the primary CDC-ACM command interface (`0`/`1`) when interface numbers are available,
+/// and falls back to probing up to two ports of a single device when interface numbers
+/// are unavailable.
+pub fn resolve_port_candidates(
+    requested: Option<&str>,
+    ports: &[SerialPortInfo],
+) -> Result<Vec<String>, String> {
+    if let Some(port) = requested {
+        return Ok(vec![port.to_owned()]);
+    }
+
+    let mut matching: Vec<_> = ports
+        .iter()
+        .filter_map(|p| match &p.port_type {
+            SerialPortType::UsbPort(usb) if YAROC_USB_VID_PIDS.contains(&(usb.vid, usb.pid)) => {
+                Some((
+                    p.port_name.clone(),
+                    usb.interface,
+                    usb.serial_number.as_deref(),
+                ))
+            }
+            _ => None,
+        })
+        .collect();
+
+    if matching.is_empty() {
+        let available: Vec<&str> = ports.iter().map(|p| p.port_name.as_str()).collect();
+        let available_str = if available.is_empty() {
+            "none".to_owned()
+        } else {
+            available.join(", ")
+        };
+        return Err(format!(
+            "No YAROC device found over USB (available serial ports: {available_str}). \
+             Check the USB connection/permissions or specify a port with --port <PORT>."
+        ));
+    }
+
+    // macOS enumerates both /dev/cu.<name> (callout) and /dev/tty.<name> (dialin) per interface;
+    // prefer /dev/cu.* when both are present so one Link.One isn't miscounted as multiple devices.
+    let cu_names: BTreeSet<String> = matching
+        .iter()
+        .filter_map(|(name, _, _)| name.strip_prefix("/dev/cu.").map(str::to_owned))
+        .collect();
+    matching.retain(|(name, _, _)| {
+        name.strip_prefix("/dev/tty.").is_none_or(|suffix| !cu_names.contains(suffix))
+    });
+
+    let has_interface_info = matching.iter().any(|(_, iface, _)| iface.is_some());
+    if has_interface_info {
+        // First CDC-ACM function (command port) occupies interfaces 0 (control) and 1 (data);
+        // the second CDC-ACM function (USB logger) occupies interfaces 2 and 3.
+        let mut cmd_ports: Vec<String> = matching
+            .iter()
+            .filter(|(_, iface, _)| matches!(iface, Some(0 | 1)))
+            .map(|(name, _, _)| name.clone())
+            .collect();
+        cmd_ports.sort();
+        if cmd_ports.len() == 1 {
+            return Ok(cmd_ports);
+        }
+        if cmd_ports.len() > 1 {
+            return Err(format!(
+                "Multiple YAROC devices found ({}). Specify which port to use with --port <PORT>.",
+                cmd_ports.join(", ")
+            ));
+        }
+    }
+
+    let distinct_serials: BTreeSet<&str> = matching.iter().filter_map(|(_, _, sn)| *sn).collect();
+    let mut port_names: Vec<String> = matching.into_iter().map(|(name, _, _)| name).collect();
+    port_names.sort();
+
+    if distinct_serials.len() > 1 || port_names.len() > 2 {
+        return Err(format!(
+            "Multiple YAROC devices found ({}). Specify which port to use with --port <PORT>.",
+            port_names.join(", ")
+        ));
+    }
+
+    Ok(port_names)
+}
+
 /// Connects to the first candidate serial port that completes the YAROC USB handshake
 /// and executes `command`, writing output to `out`.
 pub fn run_cli<S, W, F>(
@@ -282,7 +374,28 @@ pub fn yaroc_cli() {
         PyResult::Ok(())
     });
 
-    let candidates = vec![args.port];
+    let candidates = match args.port.as_deref() {
+        Some(port) => vec![port.to_owned()],
+        None => {
+            let ports = match serialport::available_ports() {
+                Ok(ports) => ports,
+                Err(e) => {
+                    error!(
+                        "Unable to enumerate serial ports: {e}. Specify one with --port <PORT>."
+                    );
+                    std::process::exit(1);
+                }
+            };
+            match resolve_port_candidates(None, &ports) {
+                Ok(c) => c,
+                Err(err) => {
+                    error!("{err}");
+                    std::process::exit(1);
+                }
+            }
+        }
+    };
+
     let mut stdout = std::io::stdout();
     if let Err(err) = run_cli(
         &candidates,
@@ -666,5 +779,163 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("USB handshake failed"));
+    }
+
+    fn make_usb_port(
+        port_name: &str,
+        vid: u16,
+        pid: u16,
+        interface: Option<u8>,
+        serial_number: Option<&str>,
+    ) -> serialport::SerialPortInfo {
+        serialport::SerialPortInfo {
+            port_name: port_name.to_owned(),
+            port_type: serialport::SerialPortType::UsbPort(serialport::UsbPortInfo {
+                vid,
+                pid,
+                serial_number: serial_number.map(str::to_owned),
+                manufacturer: None,
+                product: None,
+                interface,
+            }),
+        }
+    }
+
+    #[test]
+    fn test_resolve_port_explicit_overrides_scan() {
+        assert_eq!(
+            resolve_port_candidates(Some("/dev/ttyUSB9"), &[]),
+            Ok(vec!["/dev/ttyUSB9".to_owned()])
+        );
+    }
+
+    #[test]
+    fn test_resolve_port_selects_command_interface() {
+        let ports = vec![
+            make_usb_port("/dev/ttyACM2", 0xc0de, 0xcafe, Some(2), None),
+            make_usb_port("/dev/ttyACM10", 0xc0de, 0xcafe, Some(0), None),
+        ];
+        assert_eq!(
+            resolve_port_candidates(None, &ports),
+            Ok(vec!["/dev/ttyACM10".to_owned()])
+        );
+    }
+
+    #[test]
+    fn test_resolve_port_macos_deduplicates_tty_and_cu() {
+        let ports = vec![
+            make_usb_port("/dev/cu.usbmodem101", 0xc0de, 0xcafe, Some(0), None),
+            make_usb_port("/dev/tty.usbmodem101", 0xc0de, 0xcafe, Some(0), None),
+            make_usb_port("/dev/cu.usbmodem103", 0xc0de, 0xcafe, Some(2), None),
+            make_usb_port("/dev/tty.usbmodem103", 0xc0de, 0xcafe, Some(2), None),
+        ];
+        assert_eq!(
+            resolve_port_candidates(None, &ports),
+            Ok(vec!["/dev/cu.usbmodem101".to_owned()])
+        );
+
+        let ports_no_iface = vec![
+            make_usb_port("/dev/cu.usbmodem101", 0xc0de, 0xcafe, None, None),
+            make_usb_port("/dev/tty.usbmodem101", 0xc0de, 0xcafe, None, None),
+            make_usb_port("/dev/cu.usbmodem103", 0xc0de, 0xcafe, None, None),
+            make_usb_port("/dev/tty.usbmodem103", 0xc0de, 0xcafe, None, None),
+        ];
+        assert_eq!(
+            resolve_port_candidates(None, &ports_no_iface),
+            Ok(vec![
+                "/dev/cu.usbmodem101".to_owned(),
+                "/dev/cu.usbmodem103".to_owned(),
+            ])
+        );
+    }
+
+    #[test]
+    fn test_resolve_port_single_device_same_serial_no_interface() {
+        let ports = vec![
+            make_usb_port("COM6", 0xc0de, 0xcafe, None, Some("ABC")),
+            make_usb_port("COM5", 0xc0de, 0xcafe, None, Some("ABC")),
+        ];
+        assert_eq!(
+            resolve_port_candidates(None, &ports),
+            Ok(vec!["COM5".to_owned(), "COM6".to_owned()])
+        );
+    }
+
+    #[test]
+    fn test_resolve_port_multiple_devices_with_interface_errors() {
+        let ports = vec![
+            make_usb_port("/dev/ttyACM0", 0xc0de, 0xcafe, Some(0), None),
+            make_usb_port("/dev/ttyACM1", 0xc0de, 0xcafe, Some(2), None),
+            make_usb_port("/dev/ttyACM2", 0xc0de, 0xcafe, Some(0), None),
+            make_usb_port("/dev/ttyACM3", 0xc0de, 0xcafe, Some(2), None),
+        ];
+        let err = resolve_port_candidates(None, &ports).unwrap_err();
+        assert!(err.contains("/dev/ttyACM0"));
+        assert!(err.contains("/dev/ttyACM2"));
+        assert!(err.contains("--port"));
+    }
+
+    #[test]
+    fn test_resolve_port_multiple_devices_distinct_serials_errors() {
+        let ports = vec![
+            make_usb_port("COM5", 0xc0de, 0xcafe, None, Some("SN1")),
+            make_usb_port("COM7", 0xc0de, 0xcafe, None, Some("SN2")),
+        ];
+        let err = resolve_port_candidates(None, &ports).unwrap_err();
+        assert!(err.contains("COM5"));
+        assert!(err.contains("COM7"));
+        assert!(err.contains("--port"));
+    }
+
+    #[test]
+    fn test_resolve_port_none_found_lists_available() {
+        let ports = vec![make_usb_port("/dev/ttyUSB0", 0x10c4, 0xea60, Some(0), None)];
+        let err = resolve_port_candidates(None, &ports).unwrap_err();
+        assert!(err.contains("No YAROC device found"));
+        assert!(err.contains("/dev/ttyUSB0"));
+        assert!(err.contains("--port"));
+    }
+
+    #[test]
+    fn test_run_cli_preserves_open_port_error_across_candidates() {
+        let ports = vec!["/dev/ttyACM0".to_owned(), "/dev/ttyACM1".to_owned()];
+        let mut out = Vec::new();
+        let err = run_cli(
+            &ports,
+            Command::NodeInfo,
+            |port| {
+                if port == "/dev/ttyACM0" {
+                    Err("Unable to open serial port /dev/ttyACM0: permission denied".to_owned())
+                } else {
+                    Ok(MockSerialStream::new(Vec::new()))
+                }
+            },
+            &mut out,
+        )
+        .unwrap_err();
+        assert!(err.contains("permission denied"));
+        assert!(err.contains("/dev/ttyACM0"));
+    }
+
+    #[test]
+    fn test_run_cli_probes_second_candidate_after_first_fails_handshake() {
+        let ports = vec!["COM5".to_owned(), "COM6".to_owned()];
+        let mut out = Vec::new();
+        run_cli(
+            &ports,
+            Command::EraseFlash,
+            |port| {
+                if port == "COM5" {
+                    Ok(MockSerialStream::new(Vec::new()))
+                } else {
+                    Ok(MockSerialStream::new(encode_responses(&[
+                        UsbResponse::Handshake(HString::try_from("YAROC").unwrap(), 1),
+                        UsbResponse::Ok,
+                    ])))
+                }
+            },
+            &mut out,
+        )
+        .unwrap();
     }
 }

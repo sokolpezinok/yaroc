@@ -1,6 +1,7 @@
 //! High-level typed RPC client for communicating with a YAROC device over USB serial.
 
 use std::io::{Read, Write};
+use std::time::Duration;
 
 use log::{error, info};
 use postcard::to_stdvec;
@@ -64,7 +65,11 @@ impl<S: Read + Write + SetTimeout> UsbDeviceClient<S> {
     /// Performs the USB handshake, validates the `"YAROC"` magic string, and returns
     /// the device protocol version.
     pub fn handshake(&mut self) -> Result<u32, String> {
-        match self.send_command(&UsbCommand::Handshake)? {
+        let reader = self.send_command_responses(&UsbCommand::Handshake)?;
+        let resp = reader
+            .read_next_response_with_timeout(Duration::from_millis(1500))?
+            .ok_or_else(|| "Serial port closed before receiving response".to_string())?;
+        match resp {
             UsbResponse::Handshake(magic, version) => {
                 if magic.as_str() != "YAROC" {
                     return Err(format!("Unexpected magic string: {magic}"));
