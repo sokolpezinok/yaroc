@@ -150,6 +150,8 @@ class MqttClient(Client):
         self.client = _SafeAioMqttClient(
             self.broker_url,
             self.broker_port,
+            username=config.get("username"),
+            password=config.get("password"),
             timeout=20,
             will=will,
             identifier=self._name,

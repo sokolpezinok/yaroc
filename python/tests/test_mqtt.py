@@ -135,6 +135,33 @@ def _run_with_broker(
 class TestMqttClient(unittest.TestCase):
     broker: FakeMqttBroker
 
+    def test_passes_optional_credentials_to_aiomqtt(self):
+        with patch("yaroc.clients.mqtt._SafeAioMqttClient") as mock_client_cls:
+            MqttClient(
+                "ctrl1",
+                "001122334455",
+                {
+                    "broker_url": "mqtt.example.com",
+                    "broker_port": 1883,
+                    "username": "alice",
+                    "password": "secret",
+                },
+            )
+        kwargs = mock_client_cls.call_args.kwargs
+        self.assertEqual(kwargs["username"], "alice")
+        self.assertEqual(kwargs["password"], "secret")
+
+    def test_omits_credentials_when_unset(self):
+        with patch("yaroc.clients.mqtt._SafeAioMqttClient") as mock_client_cls:
+            MqttClient(
+                "ctrl1",
+                "001122334455",
+                {"broker_url": "mqtt.example.com", "broker_port": 1883},
+            )
+        kwargs = mock_client_cls.call_args.kwargs
+        self.assertIsNone(kwargs["username"])
+        self.assertIsNone(kwargs["password"])
+
     @_run_with_broker
     async def test_reconnects_after_broker_disconnect(self):
         client = MqttClient(
