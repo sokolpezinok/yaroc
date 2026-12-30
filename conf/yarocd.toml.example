@@ -3,6 +3,7 @@ log_level = "info"
 # [display]
 # You can use a Waveshare e-ink display to show a status table of all YAROC units.
 # model = "epd2in66"
+# busy_pin = 23  # Set when using the RAK6421 LoRa HAT (avoids GPIO 24 conflict)
 # ignore = ["radio01"]  # List of device names to ignore on the display
 
 [mqtt]
@@ -43,5 +44,5 @@ port = 10000
 
 [client.mop]
 enable = false
-api_key = "e8TCiC0nKvNX"
-mop_xml = "/home/lukas/sp.xml"
+api_key = "your_api_key"
+mop_xml = "/path/to/event.xml"

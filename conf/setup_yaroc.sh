@@ -35,7 +35,7 @@ fi
 REPO_TARGET="${OS_TYPE}_${DEB_VERSION}"
 
 echo "Configuring meshtasticd repository for ${REPO_TARGET} (${ARCH})..."
-echo "deb http://download.opensuse.org/repositories/network:/Meshtastic:/beta/${REPO_TARGET}/ /" > /etc/apt/sources.list.d/network:Meshtastic:beta.list
+echo "deb https://download.opensuse.org/repositories/network:/Meshtastic:/beta/${REPO_TARGET}/ /" > /etc/apt/sources.list.d/network:Meshtastic:beta.list
 curl -fsSL "https://download.opensuse.org/repositories/network:Meshtastic:beta/${REPO_TARGET}/Release.key" | gpg --dearmor > /etc/apt/trusted.gpg.d/network_Meshtastic_beta.gpg
 apt update
 apt install -y --no-install-recommends meshtasticd
@@ -105,10 +105,11 @@ cp "$TEMP_DIR/conf/yarocd.service" "/etc/systemd/system/"
 echo "Reloading systemd manager configuration..."
 systemctl daemon-reload || true
 
-echo "Copying sample configuration files to /home/pi/..."
-cp "$TEMP_DIR/conf/send-punch.toml.example" "/home/pi/send-punch.toml"
-cp "$TEMP_DIR/conf/yarocd.toml.example" "/home/pi/yarocd.toml"
-chown pi:pi /home/pi/send-punch.toml /home/pi/yarocd.toml
+echo "Copying sample configuration files to /home/pi/.config/yaroc/..."
+mkdir -p /home/pi/.config/yaroc
+[ -f /home/pi/.config/yaroc/send-punch.toml ] || cp "$TEMP_DIR/conf/send-punch.toml.example" "/home/pi/.config/yaroc/send-punch.toml"
+[ -f /home/pi/.config/yaroc/yarocd.toml ] || cp "$TEMP_DIR/conf/yarocd.toml.example" "/home/pi/.config/yaroc/yarocd.toml"
+chown -R pi:pi /home/pi/.config
 
 rm -rf "$TEMP_DIR"
 echo "YAROC services installed."

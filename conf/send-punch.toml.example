@@ -11,12 +11,14 @@ log_level = "info"
 enable = true
 broker_url = "broker.emqx.io"
 # broker_port = 1883
+# username = "username"
+# password = "password"
 
 [client.roc]
 enable = false
 
 [client.sim7020]
-# Use the Waveshare SIM7020 NB-IoT Raspbery Pi HAT
+# Use the Waveshare SIM7020 NB-IoT Raspberry Pi HAT
 enable = false
 port = "/dev/serial0"
 # apn = "lpwa.vodafone.com"
@@ -24,10 +26,10 @@ port = "/dev/serial0"
 
 [meshtastic]
 # You can connect a Meshtastic device via USB or TCP and use it as a punch source.
-# The send-punch daemon acts as an online gateway for the Meshtatic mesh.
+# The send-punch daemon acts as an online gateway for the Meshtastic mesh.
 
 # watch_usb = true  # Defaults to false
-tcp = "localhost:4403" # Connect to Meshtastic over TCP instead.
+# tcp = "localhost:4403" # Connect to Meshtastic over TCP instead.
 
 [meshtastic.mac-addresses]
 # Configure meshtastic MAC addresses if you want to have better logging. Forwarding of meshtastic

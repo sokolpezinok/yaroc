@@ -1,4 +1,5 @@
 minicallhome_interval = 30           # Mini-call-home status interval in seconds
+# srr_rx_pin = "scl"                 # SRR UART RX pin on RAK19007: "scl" (default), "sda", or "ain1"
 
 [modem]
 apn = "internet.iot"   # The APN of your SIM card
@@ -13,4 +14,6 @@ nbiot = [3, 8, 20]    # NB-IoT frequency bands
 # [mqtt]
 # url = "mqtt.example.com"
 # port = 1883
+# username = "username"
+# password = "password"
 # packet_timeout = 35                  # Packet transmission timeout in seconds
