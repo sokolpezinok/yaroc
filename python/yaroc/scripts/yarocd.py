@@ -2,22 +2,21 @@ import datetime
 import logging
 import socket
 import sys
-import tomllib
 
 from ..clients.mqtt import BROKER_PORT, BROKER_URL
-from ..rs import HostInfo, MessageHandlerBuilder, MqttConfig, SerialClient, find_config_file
+from ..rs import HostInfo, MessageHandlerBuilder, MqttConfig, SerialClient
+from ..utils.cli import load_config_or_exit, parse_daemon_args
 from ..utils.container import create_clients, setup_logging, validate_config
 from ..utils.forwarder import Forwarder
 from ..utils.status import StatusDrawer
 from ..utils.sys_info import eth_mac_addr, run_asyncio
 
 
-async def main_loop() -> None:
-    config_path = find_config_file("yarocd.toml")
-    with open(config_path, "rb") as f:
-        config = tomllib.load(f)
+async def main_loop(config_path: str | None = None) -> None:
+    loaded_path, config = load_config_or_exit("yarocd.toml", config_path)
 
     setup_logging(config.get("log_level"))
+    logging.info(f"Loaded config from {loaded_path}")
 
     mqtt_toml = config.get("mqtt", {})
     if isinstance(mqtt_toml, dict):
@@ -88,4 +87,9 @@ async def main_loop() -> None:
 
 
 def main():
-    run_asyncio(main_loop())
+    args = parse_daemon_args(
+        "yarocd",
+        "YAROC receiver daemon for finish-area timing integration",
+        "yarocd.toml",
+    )
+    run_asyncio(main_loop(args.config))

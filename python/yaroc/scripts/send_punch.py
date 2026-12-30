@@ -1,9 +1,9 @@
 import logging
 import socket
 import sys
-import tomllib
 
-from ..rs import HostInfo, find_config_file
+from ..rs import HostInfo
+from ..utils.cli import load_config_or_exit, parse_daemon_args
 from ..utils.container import (
     create_clients,
     create_message_handler,
@@ -14,10 +14,8 @@ from ..utils.forwarder import Forwarder
 from ..utils.sys_info import eth_mac_addr, run_asyncio
 
 
-async def main_loop():
-    config_path = find_config_file("send-punch.toml")
-    with open(config_path, "rb") as f:
-        config = tomllib.load(f)
+async def main_loop(config_path: str | None = None):
+    loaded_path, config = load_config_or_exit("send-punch.toml", config_path)
 
     if "mac_address" not in config:
         config["mac_address"] = eth_mac_addr()
@@ -44,6 +42,7 @@ async def main_loop():
     config["hostname"] = hostname
 
     setup_logging(config.get("log_level"))
+    logging.info(f"Loaded config from {loaded_path}")
     validate_config(config)
     logging.info(f"Starting SendPunch for {hostname}/{config['mac_address']}")
 
@@ -59,4 +58,9 @@ async def main_loop():
 
 
 def main():
-    run_asyncio(main_loop())
+    args = parse_daemon_args(
+        "send-punch",
+        "YAROC punch sender daemon for online controls",
+        "send-punch.toml",
+    )
+    run_asyncio(main_loop(args.config))
