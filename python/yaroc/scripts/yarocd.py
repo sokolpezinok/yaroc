@@ -41,10 +41,15 @@ async def main_loop(config_path: str | None = None) -> None:
         mqtt_configs.append(mqtt_config)
 
     mac_addresses = config.get("mac-addresses", {})
-    if "client" in config:
-        config["client"].pop("mqtt", None)  # Disallow MQTT forwarding to break infinite loops
-        config["client"].pop("sim7020", None)  # ... also for SIM7020
-    validate_config(config)
+    if "client" in config and isinstance(config["client"], dict):
+        for disallowed in ("mqtt", "sim7020"):
+            removed = config["client"].pop(disallowed, None)
+            if isinstance(removed, dict) and removed.get("enable", False):
+                logging.warning(
+                    f"Ignoring 'client.{disallowed}' in yarocd.toml "
+                    "(MQTT forwarding is disabled in yarocd to prevent loops)"
+                )
+    validate_config(config, mode="yarocd")
     client_group = await create_clients(config, mac_addresses)
     if client_group.len() == 0:
         logging.info("Listening without forwarding")

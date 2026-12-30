@@ -43,7 +43,7 @@ async def main_loop(config_path: str | None = None):
 
     setup_logging(config.get("log_level"))
     logging.info(f"Loaded config from {loaded_path}")
-    validate_config(config)
+    validate_config(config, mode="send-punch")
     logging.info(f"Starting SendPunch for {hostname}/{config['mac_address']}")
 
     client_group = await create_clients(config)

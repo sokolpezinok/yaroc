@@ -2,7 +2,7 @@ import logging
 import sys
 from asyncio import Task
 from datetime import timedelta
-from typing import Any, Dict
+from typing import Any, Dict, Literal
 
 from ..clients.client import Client, ClientGroup
 from ..clients.mop import MopClient
@@ -42,9 +42,81 @@ REQUIRED_CLIENT_FIELDS: dict[str, tuple[str, ...]] = {
     "mop": ("api_key", "mop_xml"),
 }
 
+# Known config schemas: None marks a leaf or freeform user map whose keys are not checked.
+_CLIENT_SCHEMAS: dict[str, dict[str, Any] | None] = {
+    "serial": {"enable": None, "port": None, "retry": None, "watch_si_usb": None},
+    "roc": {"enable": None, "override": None},
+    "sirap": {"enable": None, "ip": None, "port": None},
+    "mop": {"enable": None, "api_key": None, "mop_xml": None},
+    "mqtt": {
+        "enable": None,
+        "broker_url": None,
+        "broker_port": None,
+        "username": None,
+        "password": None,
+    },
+    "sim7020": {
+        "enable": None,
+        "port": None,
+        "apn": None,
+        "bands": None,
+        "broker_url": None,
+        "broker_port": None,
+    },
+}
 
-def validate_config(config: Dict[str, Any]) -> None:
-    """Validate required config fields for send-punch, exiting with a readable error on failure."""
+_YAROCD_SCHEMA: dict[str, Any] = {
+    "log_level": None,
+    "display": {"model": None, "busy_pin": None, "ignore": None},
+    "mqtt": {"broker_url": None, "broker_port": None, "username": None, "password": None},
+    "mac-addresses": None,
+    "meshtastic": {"watch_usb": None, "tcp": None, "timeout": None, "main_channel": None},
+    "client": {k: _CLIENT_SCHEMAS[k] for k in ("serial", "roc", "sirap", "mop")},
+}
+
+_SEND_PUNCH_SCHEMA: dict[str, Any] = {
+    "log_level": None,
+    "mac_address": None,
+    "hostname": None,
+    "call_home_interval": None,
+    "punch_source": {
+        "usb": {"enable": None},
+        "fake": {"enable": None, "interval": None, "card": None, "code": None},
+    },
+    "meshtastic": {"watch_usb": None, "tcp": None, "mac-addresses": None},
+    "client": _CLIENT_SCHEMAS,
+}
+
+
+def _warn_unknown_keys(data: Any, schema: dict[str, Any], prefix: str = "") -> None:
+    if not isinstance(data, dict):
+        return
+    for key, value in data.items():
+        full_key = f"{prefix}.{key}" if prefix else key
+        if key not in schema:
+            logging.warning(f"Unknown configuration key '{full_key}' (ignored)")
+            continue
+        subschema = schema[key]
+        if subschema is None:
+            continue
+        if isinstance(value, dict):
+            _warn_unknown_keys(value, subschema, full_key)
+        elif isinstance(value, list):
+            for idx, item in enumerate(value):
+                if isinstance(item, dict):
+                    _warn_unknown_keys(item, subschema, f"{full_key}[{idx}]")
+
+
+def validate_config(
+    config: Dict[str, Any],
+    mode: Literal["yarocd", "send-punch"] | None = None,
+) -> None:
+    """Validate config fields for yarocd and send-punch, exiting on missing required fields."""
+    if mode == "yarocd":
+        _warn_unknown_keys(config, _YAROCD_SCHEMA)
+    elif mode == "send-punch":
+        _warn_unknown_keys(config, _SEND_PUNCH_SCHEMA)
+
     client_config = config.get("client", {})
     errors: list[str] = []
 
@@ -57,6 +129,18 @@ def validate_config(config: Dict[str, Any]) -> None:
                         f"Missing required field 'client.{client_name}.{field}' "
                         f"(required when client.{client_name}.enable = true)"
                     )
+
+    mqtt_client = client_config.get("mqtt", {})
+    if (
+        isinstance(mqtt_client, dict)
+        and mqtt_client.get("enable", False)
+        and mqtt_client.get("password") is not None
+        and mqtt_client.get("username") is None
+    ):
+        errors.append(
+            "Missing required field 'client.mqtt.username' "
+            "(required when client.mqtt.password is set)"
+        )
 
     if errors:
         for err in errors:

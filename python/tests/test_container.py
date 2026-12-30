@@ -157,3 +157,96 @@ class TestContainer(unittest.IsolatedAsyncioTestCase):
             validate_config({"client": {"serial": {"enable": True}, "sirap": {"enable": True}}})
         self.assertEqual(cm.exception.code, 1)
         self.assertEqual(mock_logging_error.call_count, 3)
+
+    @patch("yaroc.utils.container.logging.warning")
+    def test_validate_config_warns_on_unknown_keys(self, mock_logging_warning):
+        config = {
+            "log_level": "info",
+            "mqtt": {"broker": "broker.emqx.io"},
+            "client": {
+                "serial": {"enable": True, "port": "/dev/serial0", "baud": 38400},
+            },
+            "typo_section": {},
+        }
+        validate_config(config, mode="yarocd")
+        warned = [call.args[0] for call in mock_logging_warning.call_args_list]
+        self.assertTrue(any("typo_section" in msg for msg in warned))
+        self.assertTrue(any("mqtt.broker" in msg for msg in warned))
+        self.assertTrue(any("client.serial.baud" in msg for msg in warned))
+        self.assertEqual(len(warned), 3)
+
+    @patch("yaroc.utils.container.logging.warning")
+    def test_validate_config_allows_freeform_maps_and_runtime_keys(self, mock_logging_warning):
+        yarocd_config = {
+            "log_level": "info",
+            "display": {"model": "epd2in66", "busy_pin": 23, "ignore": ["radio1"]},
+            "mqtt": [
+                {
+                    "broker_url": "broker.emqx.io",
+                    "broker_port": 1883,
+                    "username": "u",
+                    "password": "p",
+                }
+            ],
+            "mac-addresses": {"sim01": "aabbccddeeff", "radio1": "12345678"},
+            "meshtastic": {
+                "watch_usb": True,
+                "tcp": "127.0.0.1:4403",
+                "timeout": 600,
+                "main_channel": "spe",
+            },
+            "client": {
+                "serial": {
+                    "enable": True,
+                    "port": "/dev/serial0",
+                    "retry": True,
+                    "watch_si_usb": False,
+                },
+                "roc": {"enable": True, "override": {"radio1": "b827eba22867"}},
+                "sirap": {"enable": False, "ip": "192.168.1.10", "port": 10000},
+                "mop": {"enable": False, "api_key": "key", "mop_xml": "/tmp/event.xml"},
+            },
+        }
+        validate_config(yarocd_config, mode="yarocd")
+
+        send_punch_config = {
+            "log_level": "info",
+            "hostname": "rpi-ctrl-1",
+            "mac_address": "aabbccddeeff",
+            "call_home_interval": 30,
+            "punch_source": {
+                "usb": {"enable": True},
+                "fake": {"enable": True, "interval": 10, "card": 46283, "code": 47},
+            },
+            "meshtastic": {
+                "watch_usb": True,
+                "tcp": "127.0.0.1:4403",
+                "mac-addresses": {"radio01": "9e12f8a5"},
+            },
+            "client": {
+                "mqtt": {
+                    "enable": True,
+                    "broker_url": "broker.emqx.io",
+                    "broker_port": 1883,
+                    "username": "u",
+                    "password": "p",
+                },
+                "sim7020": {
+                    "enable": False,
+                    "port": "/dev/serial0",
+                    "apn": "internet.iot",
+                    "bands": [3, 8, 20],
+                    "broker_url": "broker.emqx.io",
+                    "broker_port": 1883,
+                },
+                "roc": {"enable": False, "override": {"radio01": "b827eba22867"}},
+            },
+        }
+        validate_config(send_punch_config, mode="send-punch")
+        mock_logging_warning.assert_not_called()
+
+    @patch("yaroc.utils.container.logging.warning")
+    def test_validate_config_warns_on_unknown_client_name(self, mock_logging_warning):
+        validate_config({"client": {"rocc": {"enable": True}}}, mode="yarocd")
+        mock_logging_warning.assert_called_once()
+        self.assertIn("client.rocc", mock_logging_warning.call_args.args[0])
