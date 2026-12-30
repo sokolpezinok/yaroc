@@ -125,13 +125,15 @@ Wire the SRR sensor using **`J12`** (**red** to `VDD`, **black** to `GND`) and *
 **Using the e-Paper display with the RAK6421 + RAK13300 HAT:**
 
 - Mount the **RAK13300** in **slot 2** so it uses `CE1` (GPIO 7) instead of colliding with the display's `CE0` (GPIO 8).
-- Slot 2 uses **GPIO 24** for `Reset`, conflicting with the e-Paper's default `BUSY` pin (**GPIO 24**). Rewire `BUSY` to BCM **`23`** (pin 16), **`22`** (pin 15), or **`27`** (pin 13) and set `busy_pin` in `yarocd.toml`:
+- Slot 2 uses **GPIO 24** for `Reset`, conflicting with the e-Paper's default `BUSY` pin (**GPIO 24**). Rewire `BUSY` to a free pin such as BCM **`5`** (pin 29), **`22`** (pin 15), **`23`** (pin 16), or **`27`** (pin 13) and set `busy_pin` in `yarocd.toml` (`yarocd` overrides `waveshare-epaper`'s import-time GPIO 24 claim automatically when `busy_pin` is set):
 
   ```toml
   [display]
   model = "epd2in66"
-  busy_pin = 23  # 23, 22, or 27
+  busy_pin = 23  # 5, 22, 23, or 27 (or any other free BCM GPIO)
   ```
+
+- If `lgpio` is not installed, `gpiozero` may print a harmless `PinFactoryFallback: Falling back from lgpio` warning at startup.
 
 ### Practical notes
 
