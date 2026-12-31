@@ -671,7 +671,8 @@ mod test_punch {
     fn test_punches_from_payload() {
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
         let expected_punch1 = SiPunch::new(1715004, 47, time, SiPunchMode::Control, 1, 3);
-        let expected_punch2 = SiPunch::new_send_last_record(46283, 52, time, SiPunchMode::SiacSpecial);
+        let expected_punch2 =
+            SiPunch::new_send_last_record(46283, 52, time, SiPunchMode::SiacSpecial);
         let payload =
             b"\x03\xff\x02\xd3\x0d\x80\x2f\x00\x1a\x2b\x3c\x08\x8c\xa3\xcb\x02\x01\x03\x6d\x25\x03\xff\x02\xd3\x0d\x80\x34\x00\x00\xb4\xcb\x08\x8c\xa3\xcb\x01\x00\x01\xf6\x21\x03\xff\x02";
 

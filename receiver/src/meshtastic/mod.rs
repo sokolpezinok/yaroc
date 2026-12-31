@@ -431,9 +431,9 @@ impl fmt::Display for MeshtasticLog {
 #[cfg(test)]
 mod test_meshtastic {
     use super::*;
-    use yaroc_common::punch::SiPunchMode;
     use crate::test_utils::decoded_service_envelope;
     use meshtastic::protobufs::{DeviceMetrics, EnvironmentMetrics, telemetry::Variant};
+    use yaroc_common::punch::SiPunchMode;
 
     fn telemetry_service_envelope(
         from: u32,

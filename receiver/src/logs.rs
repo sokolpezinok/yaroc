@@ -247,8 +247,8 @@ impl fmt::Display for MiniCallHomeLog {
 #[cfg(test)]
 mod test_logs {
     use super::*;
-    use yaroc_common::punch::SiPunchMode;
     use femtopb::EnumValue::Known;
+    use yaroc_common::punch::SiPunchMode;
     use yaroc_common::{
         proto::{MiniCallHome, Timestamp},
         status::CellSignalInfo,

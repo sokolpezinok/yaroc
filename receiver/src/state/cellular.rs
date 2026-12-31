@@ -336,7 +336,8 @@ mod tests {
     fn test_decode_punches_different_timezone() {
         let fin_tz = FixedOffset::east_opt(3 * 3600).unwrap();
         let punch_time = DateTime::parse_from_rfc3339("2026-06-19T11:24:00+03:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, punch_time, SiPunchMode::Control).raw;
+        let punch =
+            SiPunch::new_send_last_record(1715004, 47, punch_time, SiPunchMode::Control).raw;
         let buf = punches_bytes(&[&punch]);
 
         let server_now = DateTime::parse_from_rfc3339("2026-06-19T10:24:03+02:00").unwrap();

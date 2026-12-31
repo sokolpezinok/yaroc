@@ -121,7 +121,7 @@ pub struct PunchCsvRow {
     pub code: u16,
     pub punch_time: String,
     pub received_time: String,
-    pub mode: u8,
+    pub mode: String,
     pub raw: String,
 }
 
@@ -143,7 +143,7 @@ impl PunchCsvRow {
             code: punch.code,
             punch_time: punch.time.with_timezone(&Local).to_rfc3339(),
             received_time: logged.timestamp.with_timezone(&Local).to_rfc3339(),
-            mode: punch.mode,
+            mode: format!("{:?}", punch.mode),
             raw,
         }
     }
@@ -378,12 +378,12 @@ mod tests {
 
     #[test]
     fn test_punch_csv_row_formatting() {
-        use yaroc_common::punch::{LoggedPunch, SiPunch};
+        use yaroc_common::punch::{LoggedPunch, SiPunch, SiPunchMode};
 
         let punch_time =
             DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
         let received_time = DateTime::parse_from_rfc3339("2023-11-23T10:00:05.000+01:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, punch_time, 2);
+        let punch = SiPunch::new_send_last_record(1715004, 47, punch_time, SiPunchMode::Control);
         let logged = LoggedPunch::new(received_time, punch.raw);
 
         let row = PunchCsvRow::from_logged_punch(&logged);
@@ -393,18 +393,20 @@ mod tests {
 
         assert_eq!(
             row.to_string(),
-            format!("1715004,47,{expected_punch_time},{expected_received_time},2,{expected_raw}")
+            format!(
+                "1715004,47,{expected_punch_time},{expected_received_time},Control,{expected_raw}"
+            )
         );
     }
 
     #[test]
     fn test_write_punch_logs_to_csv() {
-        use yaroc_common::punch::{LoggedPunch, SiPunch};
+        use yaroc_common::punch::{LoggedPunch, SiPunch, SiPunchMode};
 
         let punch_time =
             DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
         let received_time = DateTime::parse_from_rfc3339("2023-11-23T10:00:05.000+01:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, punch_time, 2);
+        let punch = SiPunch::new_send_last_record(1715004, 47, punch_time, SiPunchMode::Control);
         let logged = LoggedPunch::new(received_time, punch.raw);
 
         let responses = vec![Ok(UsbResponse::PunchLog(logged)), Ok(UsbResponse::Ok)];
@@ -416,7 +418,7 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0], PunchCsvRow::HEADER);
         assert!(lines[1].starts_with("1715004,47,"));
-        assert!(lines[1].ends_with(",2,ff02d30d802f001a2b3c088ca3cb020001ef2003"));
+        assert!(lines[1].ends_with(",Control,ff02d30d802f001a2b3c088ca3cb020001ef2003"));
     }
 
     #[test]
