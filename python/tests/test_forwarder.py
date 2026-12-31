@@ -83,34 +83,39 @@ class TestForwarder(unittest.IsolatedAsyncioTestCase):
     async def test_draw_status_loop_subtracts_draw_duration_from_interval(self):
         drawer = StatusDrawer({})
         forwarder = _make_forwarder(drawer)
-
-        def slow_draw(_node_infos):
-            import time
-
-            time.sleep(0.05)
-
         loop = asyncio.get_running_loop()
-        start = loop.time()
-        draw_times: list[float] = []
-        second_draw = asyncio.Event()
 
-        def recording_draw(node_infos):
-            draw_times.append(loop.time() - start)
-            slow_draw(node_infos)
-            if len(draw_times) >= 2:
-                loop.call_soon_threadsafe(second_draw.set)
+        now = 0.0
+        timeouts: list[float] = []
 
-        drawer.draw_status = MagicMock(side_effect=recording_draw)
-        task = asyncio.create_task(forwarder._draw_status_loop(interval=0.1))
-        try:
-            await asyncio.wait_for(second_draw.wait(), timeout=1.0)
-        finally:
-            task.cancel()
+        class FakeLoop:
+            def time(self) -> float:
+                return now
+
+            def run_in_executor(self, executor, func, *args):
+                return loop.run_in_executor(executor, func, *args)
+
+        def fake_draw(_node_infos):
+            nonlocal now
+            now += 25.0
+
+        async def fake_wait_for(coro, timeout):
+            nonlocal now
+            coro.close()
+            if len(timeouts) >= 2:
+                raise asyncio.CancelledError
+            timeouts.append(timeout)
+            now += timeout
+            raise TimeoutError
+
+        drawer.draw_status = MagicMock(side_effect=fake_draw)
+        with (
+            patch("yaroc.utils.forwarder.asyncio.get_running_loop", return_value=FakeLoop()),
+            patch("yaroc.utils.forwarder.asyncio.wait_for", side_effect=fake_wait_for),
+        ):
             with self.assertRaises(asyncio.CancelledError):
-                await task
-            forwarder.executor.shutdown(wait=True)
+                await forwarder._draw_status_loop(interval=60.0)
+        forwarder.executor.shutdown(wait=True)
 
-        # Second draw should start ~0.1s after first draw started (not 0.15s).
-        elapsed_between_starts = draw_times[1] - draw_times[0]
-        self.assertLess(elapsed_between_starts, 0.13)
-        self.assertGreaterEqual(elapsed_between_starts, 0.08)
+        self.assertEqual(timeouts, [60.0, 35.0])
+        self.assertEqual(drawer.draw_status.call_count, 2)
