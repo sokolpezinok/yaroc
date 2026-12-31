@@ -15,13 +15,18 @@ export DEBIAN_FRONTEND=noninteractive
 
 echo "Installing and configuring meshtasticd..."
 apt update
-apt install -y --no-install-recommends curl gpg
+apt install -y --no-install-recommends curl gpg git ca-certificates
 
 # Enable SPI and I2C for RAK6421 Pi HAT
+CONFIG_TXT=""
 if [ -f /boot/firmware/config.txt ]; then
-  grep -q "^dtparam=spi=on" /boot/firmware/config.txt || echo "dtparam=spi=on" >> /boot/firmware/config.txt
-  grep -q "^dtoverlay=spi0-0cs" /boot/firmware/config.txt || echo "dtoverlay=spi0-0cs" >> /boot/firmware/config.txt
-  grep -q "^dtparam=i2c_arm=on" /boot/firmware/config.txt || echo "dtparam=i2c_arm=on" >> /boot/firmware/config.txt
+  CONFIG_TXT=/boot/firmware/config.txt
+elif [ -f /boot/config.txt ]; then
+  CONFIG_TXT=/boot/config.txt
+fi
+if [ -n "$CONFIG_TXT" ]; then
+  grep -q "^dtparam=spi=on" "$CONFIG_TXT" || echo "dtparam=spi=on" >> "$CONFIG_TXT"
+  grep -q "^dtparam=i2c_arm=on" "$CONFIG_TXT" || echo "dtparam=i2c_arm=on" >> "$CONFIG_TXT"
 fi
 
 # Install meshtasticd
@@ -69,7 +74,7 @@ ExecStartPre=/bin/sh -c '[ "$(cut -d. -f1 /proc/uptime)" -lt 30 ] && sleep 15 ||
 Nice=-20
 CPUSchedulingPolicy=rr
 CPUSchedulingPriority=50
-Restart=on-failure
+Restart=always
 RestartSec=10
 EOF
 
