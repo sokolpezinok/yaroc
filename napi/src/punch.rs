@@ -1,9 +1,54 @@
 use napi_derive::napi;
 use serde::{Deserialize, Serialize};
-use yaroc_common::punch::SiPunch as SiPunchRs;
+use yaroc_common::punch::{SiPunch as SiPunchRs, SiPunchMode as SiPunchModeRs};
 use yaroc_receiver::logs::SiPunchLog as SiPunchLogRs;
 
 use crate::status::{HostInfo, LoraSignalInfo};
+
+/// Operating mode of a SportIdent station.
+#[napi(string_enum)]
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub enum SiPunchMode {
+    Unknown,
+    SiacSpecial,
+    Control,
+    Start,
+    Finish,
+    Readout,
+    ClearOld,
+    Clear,
+    Check,
+    Printout,
+    StartTrig,
+    FinishTrig,
+    BcControl,
+    BcStart,
+    BcFinish,
+    BcReadout,
+}
+
+impl From<SiPunchModeRs> for SiPunchMode {
+    fn from(mode: SiPunchModeRs) -> Self {
+        match mode {
+            SiPunchModeRs::Unknown => Self::Unknown,
+            SiPunchModeRs::SiacSpecial => Self::SiacSpecial,
+            SiPunchModeRs::Control => Self::Control,
+            SiPunchModeRs::Start => Self::Start,
+            SiPunchModeRs::Finish => Self::Finish,
+            SiPunchModeRs::Readout => Self::Readout,
+            SiPunchModeRs::ClearOld => Self::ClearOld,
+            SiPunchModeRs::Clear => Self::Clear,
+            SiPunchModeRs::Check => Self::Check,
+            SiPunchModeRs::Printout => Self::Printout,
+            SiPunchModeRs::StartTrig => Self::StartTrig,
+            SiPunchModeRs::FinishTrig => Self::FinishTrig,
+            SiPunchModeRs::BcControl => Self::BcControl,
+            SiPunchModeRs::BcStart => Self::BcStart,
+            SiPunchModeRs::BcFinish => Self::BcFinish,
+            SiPunchModeRs::BcReadout => Self::BcReadout,
+        }
+    }
+}
 
 /// A single SportIdent punch record.
 #[napi(object)]
@@ -14,7 +59,7 @@ pub struct SiPunch {
     pub code: u32,
     /// Punch timestamp formatted as RFC 3339.
     pub time: String,
-    pub mode: u32,
+    pub mode: SiPunchMode,
 }
 
 impl From<&SiPunchRs> for SiPunch {
@@ -23,7 +68,7 @@ impl From<&SiPunchRs> for SiPunch {
             card: punch.card,
             code: u32::from(punch.code),
             time: punch.time.to_rfc3339(),
-            mode: u32::from(punch.mode),
+            mode: SiPunchMode::from(punch.mode),
         }
     }
 }
@@ -59,10 +104,38 @@ mod tests {
     use yaroc_receiver::system_info::{HostInfo as HostInfoRs, MacAddress};
 
     #[test]
+    fn test_si_punch_mode_conversions_and_serialization() {
+        for (rs_mode, expected_str) in [
+            (SiPunchModeRs::Unknown, "Unknown"),
+            (SiPunchModeRs::SiacSpecial, "SiacSpecial"),
+            (SiPunchModeRs::Control, "Control"),
+            (SiPunchModeRs::Start, "Start"),
+            (SiPunchModeRs::Finish, "Finish"),
+            (SiPunchModeRs::Readout, "Readout"),
+            (SiPunchModeRs::ClearOld, "ClearOld"),
+            (SiPunchModeRs::Clear, "Clear"),
+            (SiPunchModeRs::Check, "Check"),
+            (SiPunchModeRs::Printout, "Printout"),
+            (SiPunchModeRs::StartTrig, "StartTrig"),
+            (SiPunchModeRs::FinishTrig, "FinishTrig"),
+            (SiPunchModeRs::BcControl, "BcControl"),
+            (SiPunchModeRs::BcStart, "BcStart"),
+            (SiPunchModeRs::BcFinish, "BcFinish"),
+            (SiPunchModeRs::BcReadout, "BcReadout"),
+        ] {
+            let mode = SiPunchMode::from(rs_mode);
+            assert_eq!(
+                serde_json::to_value(mode).unwrap(),
+                serde_json::json!(expected_str)
+            );
+        }
+    }
+
+    #[test]
     fn test_si_punch_log_omits_unset_and_serializes_populated_radio_metrics() {
         let ts = chrono::DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap();
         let host_info = HostInfoRs::new("spe01", MacAddress::default());
-        let punch = SiPunchRs::new_send_last_record(1715004, 31, ts, 2);
+        let punch = SiPunchRs::new_send_last_record(1715004, 31, ts, SiPunchModeRs::Control);
 
         let without_radio = SiPunchLog::from(SiPunchLogRs {
             punch: punch.clone(),
@@ -91,5 +164,6 @@ mod tests {
             })
         );
         assert_eq!(radio_json["hostInfo"]["name"], serde_json::json!("spe01"));
+        assert_eq!(radio_json["punch"]["mode"], serde_json::json!("Control"));
     }
 }

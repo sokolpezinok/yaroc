@@ -159,7 +159,7 @@ test('SignalStrength exports runtime 0..4 levels and NodeInfo includes cpuTemper
     gatewayId: '!11223344',
   };
   const punchLog: SiPunchLog = {
-    punch: { card: 1715004, code: 31, time: '2026-06-19T10:00:00+02:00', mode: 2 },
+    punch: { card: 1715004, code: 31, time: '2026-06-19T10:00:00+02:00', mode: 'Control' },
     latencyMs: 250,
     hostInfo: { name: 'msh01', macAddress: 'deadbeef' },
     signalInfo: loraSignalInfo,

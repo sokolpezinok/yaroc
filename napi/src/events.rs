@@ -151,7 +151,7 @@ mod tests {
         CellNetworkType as ProtoCellNetworkType, Disconnected, MiniCallHome as MiniCallHomeProto,
         Punches, Status, status::Msg,
     };
-    use yaroc_common::punch::SiPunch as SiPunchRs;
+    use yaroc_common::punch::{SiPunch as SiPunchRs, SiPunchMode};
     use yaroc_common::status::{
         CellNetworkType as CellNetworkTypeRs, CellSignalInfo as CellSignalInfoRs, MiniCallHome,
     };
@@ -450,7 +450,7 @@ mod tests {
         assert!(node.codes.is_empty());
 
         // 2. SiPunches updates codes and last_punch immediately
-        let punch_raw = SiPunchRs::new_send_last_record(1715004, 31, test_ts(), 2).raw;
+        let punch_raw = SiPunchRs::new_send_last_record(1715004, 31, test_ts(), SiPunchMode::Control).raw;
         let punch = fleet
             .process_mqtt_message(MqttMessage::Punches(
                 mac,
