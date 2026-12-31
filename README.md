@@ -161,17 +161,33 @@ A factory RAK Link.One ships with the Adafruit UF2 bootloader and Nordic SoftDev
 
 ### Updating firmware over USB DFU
 
-Once the YAROC bootloader is installed, future firmware updates use `dfu-util`:
+Once the YAROC bootloader is installed, future firmware updates can be flashed via **WebDFU** in a browser or with `dfu-util`. Both options detach into the bootloader automatically, swap the image, and roll back automatically on startup crash/hang.
 
-1. Download `yaroc-nrf52840-X.Y.Z.bin` from [GitHub Releases](https://github.com/sokolpezinok/yaroc/releases).
-2. Install `dfu-util`:
-   - **Linux**: install via your package manager (e.g., `sudo apt install dfu-util`), and optionally add a `udev` rule so `dfu-util` works without `sudo`:
-     ```sh
-     echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="c0de", ATTR{idProduct}=="cafe", MODE="0666"' | sudo tee /etc/udev/rules.d/70-yaroc-dfu.rules
-     sudo udevadm control --reload-rules && sudo udevadm trigger
-     ```
-   - **Windows**: run `winget install dfu-util.dfu-util` (or download from [dfu-util.sourceforge.net](https://dfu-util.sourceforge.net/)). Windows 10/11 automatically binds the WinUSB driver via MS OS 2.0 descriptors—no manual Zadig setup is required.
-3. Flash the new firmware while the device is running (it detaches into the bootloader automatically, swaps the image, and rolls back automatically on startup crash/hang):
+#### Prerequisites
+
+- Download `yaroc-nrf52840-X.Y.Z.bin` from [GitHub Releases](https://github.com/sokolpezinok/yaroc/releases).
+- **Linux**: add a `udev` rule so your browser and `dfu-util` can access the device without `sudo`:
+  ```sh
+  echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="c0de", ATTR{idProduct}=="cafe", MODE="0666"' | sudo tee /etc/udev/rules.d/70-yaroc-dfu.rules
+  sudo udevadm control --reload-rules && sudo udevadm trigger
+  ```
+- **Windows**: Windows 10/11 automatically binds the WinUSB driver via MS OS 2.0 descriptors—no manual Zadig setup is required.
+
+#### Option 1: Browser (WebDFU)
+
+Using a Chromium-based browser (Chrome, Edge, Brave), open [WebDFU](https://devanlai.github.io/webdfu/dfu-util/):
+
+1. Optionally enter `0xc0de` as the Vendor ID, click **Connect**, and select **Yaroc USB Serial**.
+2. Click **Detach DFU** to reboot the board into bootloader mode (both green and blue LEDs stay solid on).
+3. Click **Connect** again and select **Yaroc DFU Bootloader**.
+4. Choose `yaroc-nrf52840-X.Y.Z.bin` and click **Download**.
+
+#### Option 2: Command line (`dfu-util`)
+
+1. Install `dfu-util`:
+   - **Linux**: install via your package manager (e.g., `sudo apt install dfu-util`).
+   - **Windows**: run `winget install dfu-util.dfu-util` (or download from [dfu-util.sourceforge.net](https://dfu-util.sourceforge.net/)).
+2. Flash the new firmware while the device is running:
    ```sh
    dfu-util -d c0de:cafe -a 0 -D yaroc-nrf52840-X.Y.Z.bin
    ```
