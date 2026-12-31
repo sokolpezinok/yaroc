@@ -302,6 +302,7 @@ impl IntoFuture for MessageHandlerBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use yaroc_common::punch::SiPunchMode;
 
     use chrono::{DateTime, Local};
     use futures::Stream;
@@ -439,7 +440,7 @@ mod tests {
         let (mut handler, _punch_tx, _mesh_tx, mqtt_tx) = MessageHandler::new_for_test();
 
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.793+01:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
+        let punch = SiPunch::new_send_last_record(1715004, 47, time, SiPunchMode::Control).raw;
         let buf = punches_bytes(&[&punch]);
 
         mqtt_tx
@@ -468,7 +469,7 @@ mod tests {
     #[tokio::test]
     async fn test_message_handler_builder_timezone_mqtt_punch() {
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.793+02:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
+        let punch = SiPunch::new_send_last_record(1715004, 47, time, SiPunchMode::Control).raw;
         let buf = punches_bytes(&[&punch]);
 
         let tz = FixedOffset::west_opt(5 * 3600).unwrap();
@@ -506,7 +507,8 @@ mod tests {
             let local_now = DateTime::parse_from_rfc3339(rfc3339).unwrap().with_timezone(&Local);
             let expected_offset = *local_now.fixed_offset().offset();
             let punch_time = DateTime::parse_from_rfc3339("2026-01-15T10:00:03.793+00:00").unwrap();
-            let punch = SiPunch::new_send_last_record(1715004, 47, punch_time, 2).raw;
+            let punch =
+                SiPunch::new_send_last_record(1715004, 47, punch_time, SiPunchMode::Control).raw;
             let buf = punches_bytes(&[&punch]);
 
             let event = handler
@@ -564,7 +566,7 @@ mod tests {
         let (mut handler, _punch_tx, mesh_tx, _mqtt_tx) = MessageHandler::new_for_test();
 
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03+01:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
+        let punch = SiPunch::new_send_last_record(1715004, 47, time, SiPunchMode::Control).raw;
 
         let envelope = crate::test_utils::decoded_service_envelope(
             0xdeadbeef,

@@ -431,6 +431,7 @@ impl fmt::Display for MeshtasticLog {
 #[cfg(test)]
 mod test_meshtastic {
     use super::*;
+    use yaroc_common::punch::SiPunchMode;
     use crate::test_utils::decoded_service_envelope;
     use meshtastic::protobufs::{DeviceMetrics, EnvironmentMetrics, telemetry::Variant};
 
@@ -767,7 +768,7 @@ mod test_meshtastic {
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03+01:00")
             .unwrap()
             .fixed_offset();
-        let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
+        let punch = SiPunch::new_send_last_record(1715004, 47, time, SiPunchMode::Control).raw;
 
         let data = Data {
             portnum: PortNum::SerialApp as i32,

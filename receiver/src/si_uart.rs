@@ -12,7 +12,7 @@ use tokio_serial::{SerialPortBuilderExt, SerialStream};
 
 use tokio_stream::wrappers::{IntervalStream, UnboundedReceiverStream};
 use tokio_util::sync::DropGuard;
-use yaroc_common::punch::{RawPunch, SiPunch};
+use yaroc_common::punch::{RawPunch, SiPunch, SiPunchMode};
 use yaroc_common::si_uart::{BAUD_RATE, SiUart};
 use yaroc_common::{error::Error, si_uart::RxWithIdle};
 
@@ -125,7 +125,7 @@ impl FakePunchConfig {
                 self.card,
                 self.code,
                 Local::now().fixed_offset(),
-                18,
+                SiPunchMode::BcControl,
             );
             SportIdentMessage::RawPunch(punch.raw)
         })

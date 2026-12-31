@@ -247,6 +247,7 @@ impl fmt::Display for MiniCallHomeLog {
 #[cfg(test)]
 mod test_logs {
     use super::*;
+    use yaroc_common::punch::SiPunchMode;
     use femtopb::EnumValue::Known;
     use yaroc_common::{
         proto::{MiniCallHome, Timestamp},
@@ -282,7 +283,7 @@ mod test_logs {
             name: "msh01".into(),
             mac_address: MacAddress::Meshtastic(0x1234),
         };
-        let punch = SiPunch::new_send_last_record(1715004, 47, time, 2);
+        let punch = SiPunch::new_send_last_record(1715004, 47, time, SiPunchMode::Control);
         let log = SiPunchLog {
             punch,
             latency: Duration::milliseconds(1230),

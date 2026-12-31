@@ -2,7 +2,7 @@ use std::fmt;
 
 use chrono::{Duration, prelude::*};
 use pyo3::prelude::*;
-use yaroc_common::punch::{RawPunch, SiPunch as SiPunchRs};
+use yaroc_common::punch::{RawPunch, SiPunch as SiPunchRs, SiPunchMode};
 use yaroc_receiver::logs::SiPunchLog as SiPunchLogRs;
 use yaroc_receiver::meshtastic::LoraSignalInfo;
 
@@ -24,7 +24,7 @@ impl From<SiPunchRs> for SiPunch {
             card: punch.card,
             code: punch.code,
             time: punch.time.into(),
-            mode: punch.mode,
+            mode: u8::from(punch.mode),
             raw: punch.raw,
         }
     }
@@ -34,7 +34,7 @@ impl From<SiPunchRs> for SiPunch {
 impl SiPunch {
     #[staticmethod]
     pub fn new(card: u32, code: u16, time: DateTime<Local>, mode: u8) -> Self {
-        SiPunchRs::new_send_last_record(card, code, time.into(), mode).into()
+        SiPunchRs::new_send_last_record(card, code, time.into(), SiPunchMode::from(mode)).into()
     }
 
     #[staticmethod]

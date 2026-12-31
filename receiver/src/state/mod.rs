@@ -409,7 +409,7 @@ mod tests {
     use chrono::Local;
     use femtopb::EnumValue;
     use yaroc_common::proto::{MiniCallHome, Timestamp};
-    use yaroc_common::punch::SiPunch;
+    use yaroc_common::punch::{SiPunch, SiPunchMode};
     use yaroc_common::status::{SignalStrength, voltage_to_percent};
 
     use crate::meshtastic::LoraSignalInfo;
@@ -713,7 +713,7 @@ mod tests {
         );
 
         // Receiving a punch reconnects the node as Connected even without a MiniCallHome
-        let punch = SiPunch::new_send_last_record(1715004, 47, t2, 2).raw;
+        let punch = SiPunch::new_send_last_record(1715004, 47, t2, SiPunchMode::Control).raw;
         state.punches(&punches_bytes(&[&punch]), mac, now).unwrap();
 
         assert_node_connected(&mut state, mac, "spe01").await;
@@ -748,7 +748,7 @@ mod tests {
 
         // 2. Test Punches message conversion
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.793+01:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
+        let punch = SiPunch::new_send_last_record(1715004, 47, time, SiPunchMode::Control).raw;
         let msg = MqttMessage::Punches(MacAddress::default(), server_now, punches_bytes(&[&punch]));
         let event = state.process_mqtt_message(msg).unwrap();
         if let Some(Event::SiPunches(punch_logs)) = event {
@@ -790,7 +790,7 @@ mod tests {
     #[tokio::test]
     async fn test_meshtastic_serial() {
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03+01:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
+        let punch = SiPunch::new_send_last_record(1715004, 47, time, SiPunchMode::Control).raw;
 
         let message =
             meshtastic_envelope_bytes(0xdeadbeef, PortNum::SerialApp, punch.to_vec(), -90, 4.5);
@@ -883,7 +883,7 @@ mod tests {
     #[tokio::test]
     async fn test_meshtastic_serial_and_status() {
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03+01:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
+        let punch = SiPunch::new_send_last_record(1715004, 47, time, SiPunchMode::Control).raw;
 
         let message = decoded_service_envelope(0xdeadbeef, PortNum::SerialApp, punch.to_vec(), "")
             .encode_to_vec();

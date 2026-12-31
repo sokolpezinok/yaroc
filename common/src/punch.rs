@@ -9,6 +9,77 @@ pub const LEN: usize = 20;
 /// A raw punch record as received from the SportIdent station.
 pub type RawPunch = [u8; LEN];
 
+/// Operating mode of a SportIdent station.
+///
+/// Values follow `sireader2.py` from `per-magnusson/sportident-python`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[repr(u8)]
+pub enum SiPunchMode {
+    /// Unknown or unrecognized station mode.
+    #[default]
+    Unknown = 0x00,
+    /// SI Air+ special register set (ON, OFF, Radio_ReadOut, etc.).
+    SiacSpecial = 0x01,
+    /// Control station.
+    Control = 0x02,
+    /// Start station.
+    Start = 0x03,
+    /// Finish station.
+    Finish = 0x04,
+    /// Readout station.
+    Readout = 0x05,
+    /// Clear station without start-number (legacy).
+    ClearOld = 0x06,
+    /// Clear station with start-number (standard).
+    Clear = 0x07,
+    /// Check station.
+    Check = 0x0A,
+    /// BS7-P printer station (also used by SRR receiver module).
+    Printout = 0x0B,
+    /// BS7-S (Sprinter) start station with external trigger.
+    StartTrig = 0x0C,
+    /// BS7-S (Sprinter) finish station with external trigger.
+    FinishTrig = 0x0D,
+    /// SI Air+ / SIAC beacon control station.
+    BcControl = 0x12,
+    /// SI Air+ / SIAC beacon start station.
+    BcStart = 0x13,
+    /// SI Air+ / SIAC beacon finish station.
+    BcFinish = 0x14,
+    /// SI Air+ / SIAC beacon readout station.
+    BcReadout = 0x15,
+}
+
+impl From<u8> for SiPunchMode {
+    fn from(value: u8) -> Self {
+        match value {
+            0x01 => Self::SiacSpecial,
+            0x02 => Self::Control,
+            0x03 => Self::Start,
+            0x04 => Self::Finish,
+            0x05 => Self::Readout,
+            0x06 => Self::ClearOld,
+            0x07 => Self::Clear,
+            0x0A => Self::Check,
+            0x0B => Self::Printout,
+            0x0C => Self::StartTrig,
+            0x0D => Self::FinishTrig,
+            0x12 => Self::BcControl,
+            0x13 => Self::BcStart,
+            0x14 => Self::BcFinish,
+            0x15 => Self::BcReadout,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+impl From<SiPunchMode> for u8 {
+    fn from(value: SiPunchMode) -> Self {
+        value as u8
+    }
+}
+
 /// A SportIdent punch, representing a single timestamped record from a control station.
 ///
 /// This struct holds the decoded information from a raw SportIdent punch,
@@ -45,7 +116,7 @@ pub struct SiPunch {
     /// The timestamp of the punch, with a fixed timezone offset.
     pub time: DateTime<FixedOffset>,
     /// The punch mode, indicating the type of station (e.g., start, finish, control).
-    pub mode: u8,
+    pub mode: SiPunchMode,
     /// The original 20-byte raw data from which this punch was parsed.
     pub raw: RawPunch,
     /// The index of this punch in the series of punches. Note that this number is 0 for "Send last
@@ -139,7 +210,7 @@ impl SiPunch {
         card: u32,
         code: u16,
         time: DateTime<FixedOffset>,
-        mode: u8,
+        mode: SiPunchMode,
     ) -> Self {
         Self::new(card, code, time, mode, 0, 1)
     }
@@ -162,7 +233,7 @@ impl SiPunch {
         card: u32,
         code: u16,
         time: DateTime<FixedOffset>,
-        mode: u8,
+        mode: SiPunchMode,
         idx: u8,
         cnt: u8,
     ) -> Self {
@@ -261,7 +332,7 @@ impl SiPunch {
             .unwrap();
 
         let is_d3_modified = data[0] & 0b1000_0000 > 0;
-        let mode = data[10] & 0b1111;
+        let mode = SiPunchMode::from(data[10] & 0b1111);
         if is_d3_modified {
             let (idx, cnt) = Self::bytes_to_idx_and_cnt(&punch);
 
@@ -437,7 +508,7 @@ impl SiPunch {
         card: u32,
         code: u16,
         time: NaiveDateTime,
-        mode: u8,
+        mode: SiPunchMode,
         idx: u8,
         cnt: u8,
     ) -> RawPunch {
@@ -447,7 +518,7 @@ impl SiPunch {
         res[4] ^= 0b1000_0000; // 0xD3 modified
         res[6..10].copy_from_slice(&Self::card_to_bytes(card));
         res[10..14].copy_from_slice(&Self::time_to_bytes(time));
-        res[14] = mode;
+        res[14] = mode as u8;
         res[15] = idx;
         res[16] = cnt;
         let chksum = Self::sportident_checksum(&res[2..17]).to_be_bytes();
@@ -545,7 +616,7 @@ mod test_punch {
 
     use crate::{
         error::Error,
-        punch::{LoggedPunch, SiPunch},
+        punch::{LoggedPunch, SiPunch, SiPunchMode},
     };
 
     #[test]
@@ -589,7 +660,7 @@ mod test_punch {
     #[test]
     fn test_new_send_last_record() {
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.793+01:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
+        let punch = SiPunch::new_send_last_record(1715004, 47, time, SiPunchMode::Control).raw;
         assert_eq!(
             &punch,
             b"\xff\x02\xd3\x0d\x80\x2f\x00\x1a\x2b\x3c\x08\x8c\xa3\xcb\x02\x00\x01\xef\x20\x03"
@@ -599,8 +670,8 @@ mod test_punch {
     #[test]
     fn test_punches_from_payload() {
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
-        let expected_punch1 = SiPunch::new(1715004, 47, time, 2, 1, 3);
-        let expected_punch2 = SiPunch::new_send_last_record(46283, 52, time, 1);
+        let expected_punch1 = SiPunch::new(1715004, 47, time, SiPunchMode::Control, 1, 3);
+        let expected_punch2 = SiPunch::new_send_last_record(46283, 52, time, SiPunchMode::SiacSpecial);
         let payload =
             b"\x03\xff\x02\xd3\x0d\x80\x2f\x00\x1a\x2b\x3c\x08\x8c\xa3\xcb\x02\x01\x03\x6d\x25\x03\xff\x02\xd3\x0d\x80\x34\x00\x00\xb4\xcb\x08\x8c\xa3\xcb\x01\x00\x01\xf6\x21\x03\xff\x02";
 
@@ -650,9 +721,31 @@ mod test_punch {
     }
 
     #[test]
+    fn test_si_punch_mode_conversion() {
+        assert_eq!(SiPunchMode::from(0x00), SiPunchMode::Unknown);
+        assert_eq!(SiPunchMode::from(0x01), SiPunchMode::SiacSpecial);
+        assert_eq!(SiPunchMode::from(0x02), SiPunchMode::Control);
+        assert_eq!(SiPunchMode::from(0x03), SiPunchMode::Start);
+        assert_eq!(SiPunchMode::from(0x04), SiPunchMode::Finish);
+        assert_eq!(SiPunchMode::from(0x05), SiPunchMode::Readout);
+        assert_eq!(SiPunchMode::from(0x06), SiPunchMode::ClearOld);
+        assert_eq!(SiPunchMode::from(0x07), SiPunchMode::Clear);
+        assert_eq!(SiPunchMode::from(0x0A), SiPunchMode::Check);
+        assert_eq!(SiPunchMode::from(0x0B), SiPunchMode::Printout);
+        assert_eq!(SiPunchMode::from(0x0C), SiPunchMode::StartTrig);
+        assert_eq!(SiPunchMode::from(0x0D), SiPunchMode::FinishTrig);
+        assert_eq!(SiPunchMode::from(0x12), SiPunchMode::BcControl);
+        assert_eq!(SiPunchMode::from(0x13), SiPunchMode::BcStart);
+        assert_eq!(SiPunchMode::from(0x14), SiPunchMode::BcFinish);
+        assert_eq!(SiPunchMode::from(0x15), SiPunchMode::BcReadout);
+        assert_eq!(SiPunchMode::from(0xFF), SiPunchMode::Unknown);
+        assert_eq!(u8::from(SiPunchMode::BcControl), 0x12);
+    }
+
+    #[test]
     fn test_postcard_serialization() {
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
-        let punch = SiPunch::new(1715004, 47, time, 2, 1, 3);
+        let punch = SiPunch::new(1715004, 47, time, SiPunchMode::Control, 1, 3);
         let mut buf = [0u8; 256];
         let logged = LoggedPunch::new(time, punch.raw);
         let logged_slice = postcard::to_slice(&logged, &mut buf).unwrap();

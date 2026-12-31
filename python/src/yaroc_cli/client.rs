@@ -466,10 +466,10 @@ mod tests {
     #[test]
     fn test_stream_punch_logs() {
         use chrono::DateTime;
-        use yaroc_common::punch::{LoggedPunch, SiPunch};
+        use yaroc_common::punch::{LoggedPunch, SiPunch, SiPunchMode};
 
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, time, 2);
+        let punch = SiPunch::new_send_last_record(1715004, 47, time, SiPunchMode::Control);
         let logged = LoggedPunch::new(time, punch.raw);
         let resp = UsbResponse::PunchLog(logged);
         let stream = MockSerialStream::new(encode_responses(&[

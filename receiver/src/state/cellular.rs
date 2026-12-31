@@ -193,6 +193,7 @@ pub(super) fn decode_punches(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use yaroc_common::punch::SiPunchMode;
 
     use chrono::Local;
     use femtopb::EnumValue;
@@ -209,9 +210,9 @@ mod tests {
         let t2 = DateTime::parse_from_rfc3339("2024-01-01T12:05:00+00:00").unwrap();
         let t0 = DateTime::parse_from_rfc3339("2024-01-01T11:55:00+00:00").unwrap();
 
-        let punch1 = SiPunch::new_send_last_record(1715004, 47, t1, 2);
-        let punch2 = SiPunch::new_send_last_record(1715004, 47, t2, 2);
-        let punch0 = SiPunch::new_send_last_record(1715004, 47, t0, 2);
+        let punch1 = SiPunch::new_send_last_record(1715004, 47, t1, SiPunchMode::Control);
+        let punch2 = SiPunch::new_send_last_record(1715004, 47, t2, SiPunchMode::Control);
+        let punch0 = SiPunch::new_send_last_record(1715004, 47, t0, SiPunchMode::Control);
 
         status.punch(&punch1);
         assert_eq!(status.serialize().last_punch, Some(t1));
@@ -309,7 +310,7 @@ mod tests {
     #[test]
     fn test_decode_punches_valid() {
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.793+01:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, time, 2).raw;
+        let punch = SiPunch::new_send_last_record(1715004, 47, time, SiPunchMode::Control).raw;
         let buf = punches_bytes(&[&punch]);
 
         let host = HostInfo::new("spe01", MacAddress::default());
@@ -335,7 +336,7 @@ mod tests {
     fn test_decode_punches_different_timezone() {
         let fin_tz = FixedOffset::east_opt(3 * 3600).unwrap();
         let punch_time = DateTime::parse_from_rfc3339("2026-06-19T11:24:00+03:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, punch_time, 2).raw;
+        let punch = SiPunch::new_send_last_record(1715004, 47, punch_time, SiPunchMode::Control).raw;
         let buf = punches_bytes(&[&punch]);
 
         let server_now = DateTime::parse_from_rfc3339("2026-06-19T10:24:03+02:00").unwrap();

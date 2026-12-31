@@ -159,6 +159,7 @@ pub(super) fn decode_serial_envelope(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use yaroc_common::punch::SiPunchMode;
 
     use std::assert_matches;
 
@@ -175,9 +176,9 @@ mod tests {
         let t2 = DateTime::parse_from_rfc3339("2024-01-01T12:05:00+00:00").unwrap();
         let t0 = DateTime::parse_from_rfc3339("2024-01-01T11:55:00+00:00").unwrap();
 
-        let punch1 = SiPunch::new_send_last_record(1715004, 47, t1, 2);
-        let punch2 = SiPunch::new_send_last_record(1715004, 47, t2, 2);
-        let punch0 = SiPunch::new_send_last_record(1715004, 47, t0, 2);
+        let punch1 = SiPunch::new_send_last_record(1715004, 47, t1, SiPunchMode::Control);
+        let punch2 = SiPunch::new_send_last_record(1715004, 47, t2, SiPunchMode::Control);
+        let punch0 = SiPunch::new_send_last_record(1715004, 47, t0, SiPunchMode::Control);
 
         status.punch(&punch1);
         assert_eq!(status.serialize().last_punch, Some(t1));
@@ -219,7 +220,7 @@ mod tests {
 
         // Punch without LoraSignalInfo reconnects as OverWire without resurrecting stale LoraSignalInfo
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03+01:00").unwrap();
-        let punch = SiPunch::new_send_last_record(1715004, 47, time, 2);
+        let punch = SiPunch::new_send_last_record(1715004, 47, time, SiPunchMode::Control);
         status.punch(&punch);
         let node_info_reconnected = status.serialize();
         assert_eq!(

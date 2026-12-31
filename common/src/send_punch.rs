@@ -374,7 +374,7 @@ mod tests {
             system_info::{BOOT_TIME, TEST_MUTEX},
         },
         flash::{Flash, FlashValue, LoggedAtResponseIterator, MchIterator, PunchIterator},
-        punch::{LoggedPunch, SiPunch},
+        punch::{LoggedPunch, SiPunch, SiPunchMode},
         status::{BATTERY, TEMPERATURE},
     };
 
@@ -561,7 +561,7 @@ mod tests {
         let _lock = block_on(TEST_MUTEX.lock());
         let time =
             chrono::DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
-        let punch = SiPunch::new(1715004, 47, time, 2, 1, 3);
+        let punch = SiPunch::new(1715004, 47, time, SiPunchMode::Control, 1, 3);
         let logged = LoggedPunch::new(time, punch.raw);
         FLASH_LOG_CHANNEL.clear();
         assert!(FLASH_LOG_CHANNEL.try_send(FlashLog::Punch(logged)).is_ok());

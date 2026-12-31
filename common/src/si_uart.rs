@@ -282,6 +282,7 @@ mod test {
     use crate::RawMutex;
 
     use super::*;
+    use crate::punch::SiPunchMode;
 
     const FAKE_CAPACITY: usize = LEN * 12;
 
@@ -298,7 +299,7 @@ mod test {
     #[test]
     fn test_correct_punches() {
         let time1 = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
-        let punch1 = SiPunch::new_send_last_record(46283, 47, time1, 1);
+        let punch1 = SiPunch::new_send_last_record(46283, 47, time1, SiPunchMode::SiacSpecial);
 
         let mut pipe: Pipe<RawMutex, FAKE_CAPACITY> = Pipe::new();
         let (pipe_rx, pipe_tx) = pipe.split();
@@ -306,7 +307,7 @@ mod test {
         block_on(pipe_tx.write(&punch1.raw));
 
         let time2 = DateTime::parse_from_rfc3339("2023-11-23T10:02:43.792968750+01:00").unwrap();
-        let punch2 = SiPunch::new_send_last_record(46289, 94, time2, 1);
+        let punch2 = SiPunch::new_send_last_record(46289, 94, time2, SiPunchMode::SiacSpecial);
         block_on(pipe_tx.write(&punch2.raw[1..]));
 
         let mut si_uart = SiUart::new(pipe_rx);
@@ -334,7 +335,7 @@ mod test {
 
         // Then finally we send a punch, but it's split into two parts.
         let time1 = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
-        let punch1 = SiPunch::new_send_last_record(46283, 47, time1, 1);
+        let punch1 = SiPunch::new_send_last_record(46283, 47, time1, SiPunchMode::SiacSpecial);
         block_on(pipe_tx.write(&punch1.raw[0..2]));
         assert!(block_on(si_uart.read()).is_err());
         block_on(pipe_tx.write(&punch1.raw[2..]));
@@ -362,7 +363,7 @@ mod test {
         let mut si_uart = SiUart::new(pipe_rx);
 
         let time1 = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
-        let punch1 = SiPunch::new_send_last_record(46283, 47, time1, 1);
+        let punch1 = SiPunch::new_send_last_record(46283, 47, time1, SiPunchMode::SiacSpecial);
         block_on(pipe_tx.write(&punch1.raw));
 
         let punches1 = block_on(si_uart.read_grouped_punches()).unwrap();
@@ -370,7 +371,7 @@ mod test {
         assert_eq!(punches1[0].as_slice(), &[punch1.raw]);
 
         let time2 = DateTime::parse_from_rfc3339("2023-11-23T10:02:43.792968750+01:00").unwrap();
-        let punch2 = SiPunch::new_send_last_record(46289, 94, time2, 1);
+        let punch2 = SiPunch::new_send_last_record(46289, 94, time2, SiPunchMode::SiacSpecial);
         block_on(pipe_tx.write(&punch2.raw));
 
         let punches2 = block_on(si_uart.read_grouped_punches()).unwrap();
@@ -386,13 +387,13 @@ mod test {
 
         let card_a = 12345;
         let time_a1 = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
-        let punch_a1 = SiPunch::new(card_a, 31, time_a1, 0, 0, 2);
+        let punch_a1 = SiPunch::new(card_a, 31, time_a1, SiPunchMode::Unknown, 0, 2);
         let time_a2 = DateTime::parse_from_rfc3339("2023-11-23T10:00:04.792968750+01:00").unwrap();
-        let punch_a2 = SiPunch::new(card_a, 32, time_a2, 0, 1, 2);
+        let punch_a2 = SiPunch::new(card_a, 32, time_a2, SiPunchMode::Unknown, 1, 2);
 
         let card_b = 54321;
         let time_b1 = DateTime::parse_from_rfc3339("2023-11-23T10:01:00.792968750+01:00").unwrap();
-        let punch_b1 = SiPunch::new_send_last_record(card_b, 47, time_b1, 1);
+        let punch_b1 = SiPunch::new_send_last_record(card_b, 47, time_b1, SiPunchMode::SiacSpecial);
 
         block_on(pipe_tx.write(&punch_a1.raw));
         block_on(pipe_tx.write(&punch_b1.raw));
