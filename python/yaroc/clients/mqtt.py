@@ -37,20 +37,48 @@ class Topics:
 
 
 class _SafeAioMqttClient(AioMqttClient):
-    """AioMqttClient subclass that prevents leaked selector reader/writer registrations.
+    """AioMqttClient subclass that works around aiomqtt 2.5.x lifecycle bugs.
 
-    In aiomqtt 2.5.x, `_on_socket_register_write` schedules `loop.add_writer` via
-    `call_soon_threadsafe`, while `_on_socket_unregister_write` calls `loop.remove_writer`
-    synchronously and `_on_socket_close` never calls `loop.remove_writer`. If a write is
-    unregistered or the socket is closed before the queued `add_writer` callback runs, a
-    closed fd ends up in the selector's writer set (causing `WinError 10038` on Windows and
-    `ENOENT` on fd reuse on Linux).
+    1. Selector writer/reader leaks: `_on_socket_register_write` schedules
+       `loop.add_writer` via `call_soon_threadsafe`, while `_on_socket_unregister_write`
+       calls `loop.remove_writer` synchronously and `_on_socket_close` never calls
+       `loop.remove_writer`. If a write is unregistered or the socket is closed before the
+       queued `add_writer` callback runs, a closed fd ends up in the selector's writer set
+       (causing `WinError 10038` on Windows and `ENOENT` on fd reuse on Linux).
+    2. Reconnect before-CONNACK race: after an unexpected disconnect, `__aexit__` leaves
+       `_connected` done and `_disconnected` done. On the next `__aenter__`, aiomqtt skips
+       waiting for CONNACK and only resets `_disconnected` after `run_in_executor` finishes.
+       If the broker closes the socket before CONNACK and `_on_disconnect` runs in that
+       window, it sees the stale done `_disconnected` and drops the event, causing the
+       client loop to hang on a brand-new `_disconnected` future.
     """
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         self._pending_reader_handles: Dict[int, Handle] = {}
         self._pending_writer_handles: Dict[int, Handle] = {}
         super().__init__(*args, **kwargs)
+
+    async def __aenter__(self):
+        if not self._lock.locked():
+            loop = get_running_loop()
+            if self._connected.done():
+                self._connected = loop.create_future()
+            if self._disconnected.done():
+                self._disconnected = loop.create_future()
+        return await super().__aenter__()
+
+    def _on_disconnect(
+        self,
+        client: Any,
+        userdata: Any,
+        flags: Any,
+        reason_code: Any,
+        properties: Any = None,
+    ) -> None:
+        if not self._connected.done():
+            self._connected.set_exception(MqttCodeError(reason_code, "Disconnected before CONNACK"))
+            return
+        super()._on_disconnect(client, userdata, flags, reason_code, properties)
 
     def _on_socket_open(self, client: Any, userdata: Any, sock: Any) -> None:
         fileno = sock.fileno()
