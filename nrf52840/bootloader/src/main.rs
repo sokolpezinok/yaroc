@@ -6,8 +6,8 @@ use core::mem::MaybeUninit;
 
 use defmt::info;
 use embassy_boot::{
-    AlignedBuffer, BlockingFirmwareUpdater, BootLoader, BootLoaderConfig, FirmwareUpdaterConfig,
-    State,
+    AlignedBuffer, BlockingFirmwareState, BlockingFirmwareUpdater, BootLoader, BootLoaderConfig,
+    FirmwareUpdaterConfig, State,
 };
 use embassy_boot_nrf::WatchdogFlash;
 use embassy_nrf::config::{Config as NrfConfig, HfclkSource};
@@ -130,6 +130,15 @@ fn main() -> ! {
     let double_reset = check_double_reset(enter_dfu);
 
     if enter_dfu || double_reset {
+        if state == State::DfuDetach {
+            // Clear DFU_DETACH_MAGIC so a single reset exits DFU mode back to the app.
+            let updater_config = FirmwareUpdaterConfig::from_linkerfile_blocking(flash, flash);
+            let mut magic_buf = AlignedBuffer([0; 4]);
+            let mut fw_state =
+                BlockingFirmwareState::from_config(updater_config, magic_buf.as_mut());
+            fw_state.mark_booted().expect("Failed to clear DFU detach state");
+        }
+
         info!(
             "Entering USB DFU bootloader mode (state: {}, double_reset: {})",
             state, double_reset
