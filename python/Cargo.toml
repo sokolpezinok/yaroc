@@ -1,6 +1,6 @@
 [package]
 name = "yaroc-python"
-version = "0.1.25-beta.5"
+version = "0.1.25"
 edition = { workspace = true }
 rust-version = { workspace = true }
 
