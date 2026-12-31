@@ -110,6 +110,15 @@ uv tool install "yaroc[display]"
 uv tool install "yaroc[rpi]"
 ```
 
+> [!TIP]
+> On 32-bit Raspberry Pi OS (`armhf` / `armv7l` / `armv6l`), add **piwheels** when installing with `uv` so dependencies like `pillow` and `RPi.GPIO` use prebuilt wheels instead of compiling from source (`pip` on Raspberry Pi OS already configures piwheels automatically):
+>
+> ```sh
+> uv tool install "yaroc[display]" \
+>   --extra-index-url https://www.piwheels.org/simple \
+>   --index-strategy unsafe-best-match
+> ```
+
 To install a beta version, use the `--pre` flag:
 
 ```sh

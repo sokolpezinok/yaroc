@@ -74,6 +74,24 @@ cd python
 uv run maturin develop -r
 ```
 
+**Cross-compiling a wheel on Linux (e.g. for ARMv7):**
+
+Install the Rust target and [zig](https://ziglang.org/), then run:
+
+```sh
+rustup target add armv7-unknown-linux-gnueabihf
+cd python
+uv run maturin build -r --target armv7-unknown-linux-gnueabihf --zig --out dist --strip --compatibility pypi --auditwheel skip
+```
+
+**Installing a local wheel with `uv tool`:**
+
+`uv tool install` replaces the tool environment to match the exact requirement you pass, so any previously installed extras are removed unless included again. To keep the `display` extra when installing a local wheel:
+
+```sh
+uv tool install "yaroc[display] @ file:///path/to/yaroc-<version>-cp311-abi3-linux_armv7l.whl"
+```
+
 ## TypeScript / Node.js Bindings
 
 Published to npm as [`@lukasp47/yaroc`](https://www.npmjs.com/package/@lukasp47/yaroc) and built with [NAPI-RS](https://napi.rs/). See [typescript/README.md](../typescript/README.md) for usage and API details:
