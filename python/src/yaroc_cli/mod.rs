@@ -614,7 +614,7 @@ mod tests {
 
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
         let punch = SiPunch::new_send_last_record(1715004, 47, time, SiPunchMode::Control);
-        let logged = LoggedPunch::new(time, punch.raw);
+        let logged = LoggedPunch::new(time.date_naive(), punch.raw);
 
         let stream = MockSerialStream::new(encode_responses(&[
             UsbResponse::PunchLog(logged),

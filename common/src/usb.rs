@@ -586,15 +586,15 @@ mod tests {
 
     #[test]
     fn test_punch_logs_serialization() {
-        use chrono::DateTime;
+        use chrono::NaiveDate;
 
         let command = UsbCommand::GetPunchLogs;
         let bytes = to_vec::<_, 8>(&command).unwrap();
         let decoded: UsbCommand = from_bytes(bytes.as_slice()).unwrap();
         assert_matches!(decoded, UsbCommand::GetPunchLogs);
 
-        let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
-        let logged_punch = LoggedPunch::new(time, [0; 20]);
+        let date = NaiveDate::from_ymd_opt(2023, 11, 23).unwrap();
+        let logged_punch = LoggedPunch::new(date, [0; 20]);
         let response = UsbResponse::PunchLog(logged_punch);
         let bytes = to_vec::<_, 64>(&response).unwrap();
         let decoded: UsbResponse = from_bytes(bytes.as_slice()).unwrap();

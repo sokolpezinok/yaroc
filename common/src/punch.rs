@@ -140,44 +140,51 @@ impl defmt::Format for SiPunch {
     }
 }
 
-/// A punch record stored in flash, containing the raw 20-byte record and the timestamp when it was received.
+/// A punch record stored in flash, containing the raw 20-byte record and the date when it was
+/// received (days since Unix epoch, 1970-01-01, stored as little-endian bytes for compact
+/// fixed-size serialization).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LoggedPunch {
-    /// The timestamp when the punch was received.
-    pub timestamp: DateTime<FixedOffset>,
+    /// Days since 1970-01-01 (little-endian), covering 1970-01-01 through 2149-06-06.
+    date_days: [u8; 2],
     /// The raw 20-byte record.
     pub raw: RawPunch,
 }
 
+const UNIX_EPOCH_DATE: NaiveDate = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap();
+
 impl LoggedPunch {
     /// Creates a new `LoggedPunch`.
-    pub fn new(timestamp: DateTime<FixedOffset>, raw: RawPunch) -> Self {
-        Self { timestamp, raw }
+    pub fn new(date: NaiveDate, raw: RawPunch) -> Self {
+        let days = (date - UNIX_EPOCH_DATE).num_days().clamp(0, i64::from(u16::MAX)) as u16;
+        Self {
+            date_days: days.to_le_bytes(),
+            raw,
+        }
     }
 
-    /// Parses the raw punch data into an `SiPunch` using the stored timestamp.
-    pub fn to_si_punch(&self) -> SiPunch {
-        SiPunch::from_raw(
-            self.raw,
-            self.timestamp.date_naive(),
-            self.timestamp.offset(),
-        )
+    /// Returns the stored date when the punch was received.
+    pub fn date(&self) -> NaiveDate {
+        let days = u16::from_le_bytes(self.date_days);
+        UNIX_EPOCH_DATE + Days::new(u64::from(days))
     }
-}
 
-impl From<LoggedPunch> for SiPunch {
-    fn from(logged: LoggedPunch) -> Self {
-        logged.to_si_punch()
+    /// Parses the raw punch data into an `SiPunch` using the stored date and the given timezone offset.
+    pub fn to_si_punch(&self, offset: &FixedOffset) -> SiPunch {
+        SiPunch::from_raw(self.raw, self.date(), offset)
     }
 }
 
 #[cfg(feature = "defmt")]
 impl defmt::Format for LoggedPunch {
     fn format(&self, fmt: defmt::Formatter) {
+        let date = self.date();
         defmt::write!(
             fmt,
-            "LoggedPunch {{ timestamp_ms: {}, raw: {=[u8]} }}",
-            self.timestamp.timestamp_millis(),
+            "LoggedPunch {{ date: {=i32}-{=u32:02}-{=u32:02}, raw: {=[u8]} }}",
+            date.year(),
+            date.month(),
+            date.day(),
             self.raw,
         );
     }
@@ -748,10 +755,12 @@ mod test_punch {
         let time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
         let punch = SiPunch::new(1715004, 47, time, SiPunchMode::Control, 1, 3);
         let mut buf = [0u8; 256];
-        let logged = LoggedPunch::new(time, punch.raw);
+        let logged = LoggedPunch::new(time.date_naive(), punch.raw);
         let logged_slice = postcard::to_slice(&logged, &mut buf).unwrap();
+        assert_eq!(logged_slice.len(), 22);
         let deserialized_logged: LoggedPunch = postcard::from_bytes(logged_slice).unwrap();
         assert_eq!(logged, deserialized_logged);
-        assert_eq!(punch, deserialized_logged.to_si_punch());
+        assert_eq!(deserialized_logged.date(), time.date_naive());
+        assert_eq!(punch, deserialized_logged.to_si_punch(time.offset()));
     }
 }

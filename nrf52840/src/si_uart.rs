@@ -33,7 +33,7 @@ pub async fn read_si_uart(mut si_uart: SiUart<UarteRxWithIdle<'static>>) -> ! {
                     let today = time.date_naive();
                     for punch in punches {
                         let _ = FLASH_LOG_CHANNEL
-                            .try_send(FlashLog::Punch(LoggedPunch::new(time, punch)))
+                            .try_send(FlashLog::Punch(LoggedPunch::new(today, punch)))
                             .inspect_err(|e| error!("Failed to send punch for logging: {:?}", e));
                         let punch = SiPunch::from_raw(punch, today, time.offset());
                         info!(

@@ -3,7 +3,7 @@
 use std::fmt::{self, Write as _};
 use std::io::Write;
 
-use chrono::Local;
+use chrono::{Local, Offset, TimeZone};
 use femtopb::Message as _;
 use log::{error, info, warn};
 use postcard::from_bytes;
@@ -120,19 +120,24 @@ pub struct PunchCsvRow {
     pub card: u32,
     pub code: u16,
     pub punch_time: String,
-    pub received_time: String,
     pub mode: String,
     pub raw: String,
 }
 
 impl PunchCsvRow {
     /// CSV header line matching the columns produced by [`PunchCsvRow`]'s [`fmt::Display`] implementation.
-    pub const HEADER: &'static str = "card,code,punch_time,received_time,mode,raw";
+    pub const HEADER: &'static str = "card,code,punch_time,mode,raw";
 
     /// Converts a [`LoggedPunch`] entry into a formatted [`PunchCsvRow`],
-    /// converting timestamps to the local timezone in RFC 3339 format.
+    /// interpreting the stored punch time in the local timezone and formatting it in RFC 3339.
     pub fn from_logged_punch(logged: &LoggedPunch) -> Self {
-        let punch = logged.to_si_punch();
+        let local_offset = logged
+            .date()
+            .and_hms_opt(12, 0, 0)
+            .and_then(|dt| Local.from_local_datetime(&dt).earliest())
+            .map(|dt| dt.offset().fix())
+            .unwrap_or_else(|| Local::now().offset().fix());
+        let punch = logged.to_si_punch(&local_offset);
         let mut raw = String::with_capacity(logged.raw.len() * 2);
         for byte in logged.raw {
             let _ = write!(&mut raw, "{byte:02x}");
@@ -141,8 +146,7 @@ impl PunchCsvRow {
         Self {
             card: punch.card,
             code: punch.code,
-            punch_time: punch.time.with_timezone(&Local).to_rfc3339(),
-            received_time: logged.timestamp.with_timezone(&Local).to_rfc3339(),
+            punch_time: punch.time.to_rfc3339(),
             mode: format!("{:?}", punch.mode),
             raw,
         }
@@ -153,8 +157,8 @@ impl fmt::Display for PunchCsvRow {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{},{},{},{},{},{}",
-            self.card, self.code, self.punch_time, self.received_time, self.mode, self.raw,
+            "{},{},{},{},{}",
+            self.card, self.code, self.punch_time, self.mode, self.raw,
         )
     }
 }
@@ -382,20 +386,25 @@ mod tests {
 
         let punch_time =
             DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
-        let received_time = DateTime::parse_from_rfc3339("2023-11-23T10:00:05.000+01:00").unwrap();
         let punch = SiPunch::new_send_last_record(1715004, 47, punch_time, SiPunchMode::Control);
-        let logged = LoggedPunch::new(received_time, punch.raw);
+        let logged = LoggedPunch::new(punch_time.date_naive(), punch.raw);
 
         let row = PunchCsvRow::from_logged_punch(&logged);
-        let expected_punch_time = punch_time.with_timezone(&Local).to_rfc3339();
-        let expected_received_time = received_time.with_timezone(&Local).to_rfc3339();
+        let local_offset = punch_time
+            .date_naive()
+            .and_hms_opt(12, 0, 0)
+            .and_then(|dt| Local.from_local_datetime(&dt).earliest())
+            .map(|dt| dt.offset().fix())
+            .unwrap_or_else(|| Local::now().offset().fix());
+        let expected_punch_time = local_offset
+            .from_local_datetime(&punch_time.naive_local())
+            .unwrap()
+            .to_rfc3339();
         let expected_raw = "ff02d30d802f001a2b3c088ca3cb020001ef2003";
 
         assert_eq!(
             row.to_string(),
-            format!(
-                "1715004,47,{expected_punch_time},{expected_received_time},Control,{expected_raw}"
-            )
+            format!("1715004,47,{expected_punch_time},Control,{expected_raw}")
         );
     }
 
@@ -405,9 +414,8 @@ mod tests {
 
         let punch_time =
             DateTime::parse_from_rfc3339("2023-11-23T10:00:03.792968750+01:00").unwrap();
-        let received_time = DateTime::parse_from_rfc3339("2023-11-23T10:00:05.000+01:00").unwrap();
         let punch = SiPunch::new_send_last_record(1715004, 47, punch_time, SiPunchMode::Control);
-        let logged = LoggedPunch::new(received_time, punch.raw);
+        let logged = LoggedPunch::new(punch_time.date_naive(), punch.raw);
 
         let responses = vec![Ok(UsbResponse::PunchLog(logged)), Ok(UsbResponse::Ok)];
         let mut csv_buf = Vec::new();
