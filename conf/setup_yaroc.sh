@@ -16,7 +16,8 @@ export DEBIAN_FRONTEND=noninteractive
 
 echo "Installing and configuring meshtasticd..."
 apt update
-apt install -y --no-install-recommends curl gpg git ca-certificates fonts-dejavu-core
+apt install -y --no-install-recommends curl gpg git ca-certificates fonts-dejavu-core \
+  libjpeg62-turbo libopenjp2-7 libtiff6 liblcms2-2 libwebp7 libfreetype6 libimagequant0 libraqm0
 
 # Enable SPI, I2C (RAK6421 Pi HAT), and hardware UART (/dev/serial0)
 CONFIG_TXT=""
