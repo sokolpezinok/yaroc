@@ -88,12 +88,15 @@ After=local-fs.target systemd-modules-load.service systemd-udev-settle.service n
 
 [Service]
 ExecStartPre=/bin/sh -c '[ "$(cut -d. -f1 /proc/uptime)" -lt 30 ] && sleep 15 || true'
-Nice=-20
 CPUSchedulingPolicy=rr
 CPUSchedulingPriority=50
 Restart=always
 RestartSec=10
 EOF
+
+# Leave meshtasticd disabled by default so Pis without a LoRa HAT don't crash-loop
+# or force the performance CPU governor on battery power.
+systemctl disable meshtasticd.service 2>/dev/null || true
 
 
 echo "Installing uv and $YAROC_SPEC for pi user..."

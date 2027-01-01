@@ -1,5 +1,7 @@
 [Unit]
 Description=YAROC daemon
+After=network.target meshtasticd.service
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart=/home/pi/.local/bin/yarocd

@@ -1,5 +1,7 @@
 [Unit]
 Description=YAROC Send Punch daemon
+After=network.target
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart=/home/pi/.local/bin/send-punch
