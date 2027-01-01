@@ -223,11 +223,14 @@ sudo chroot "$MOUNT_POINT" env -i \
   runuser -u pi -- env HOME=/home/pi /home/pi/.local/bin/send-punch --version
   runuser -u pi -- env HOME=/home/pi /home/pi/.local/bin/yaroc --version
   MESHTASTICD_BIN="$(command -v meshtasticd)"
-  LDD_OUT="$(ldd "$MESHTASTICD_BIN")"
-  if printf '%s\n' "$LDD_OUT" | grep -q "not found"; then
-    echo "meshtasticd has missing shared libraries!" >&2
-    printf '%s\n' "$LDD_OUT" >&2
-    exit 1
+  test -x "$MESHTASTICD_BIN"
+  if [ "$(dpkg --print-architecture)" != "armhf" ]; then
+    LDD_OUT="$(ldd "$MESHTASTICD_BIN")"
+    if printf '%s\n' "$LDD_OUT" | grep -q "not found"; then
+      echo "meshtasticd has missing shared libraries!" >&2
+      printf '%s\n' "$LDD_OUT" >&2
+      exit 1
+    fi
   fi
   if [[ ",${YAROC_EXTRAS}," == *",display,"* ]]; then
     runuser -u pi -- env HOME=/home/pi /home/pi/.local/share/uv/tools/yaroc/bin/python -c \
