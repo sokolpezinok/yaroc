@@ -121,12 +121,6 @@ sudo mount --bind /dev/shm dev/shm
 popd >/dev/null
 
 # Automated setup inside chroot
-# Fix sudo hostname warning
-HOST_NAME="$(hostname)"
-if ! sudo grep -qF "127.0.0.1 $HOST_NAME" "$MOUNT_POINT/etc/hosts"; then
-    echo "127.0.0.1 $HOST_NAME" | sudo tee -a "$MOUNT_POINT/etc/hosts" >/dev/null
-fi
-
 sudo chroot "$MOUNT_POINT" env -i \
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   HOME=/root \
@@ -136,9 +130,16 @@ sudo chroot "$MOUNT_POINT" env -i \
   echo "Acquire::Retries \"5\"; Acquire::http::Timeout \"15\";" > /etc/apt/apt.conf.d/99-ci-retries
   sed -i "s|http://raspbian.raspberrypi.com/raspbian|http://archive.raspbian.org/raspbian|g" /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null || true
   apt-get update
-  apt-get install -y --no-install-recommends locales-all vim git build-essential python3-dev curl gpg
+  apt-get install -y --no-install-recommends vim git build-essential python3-dev curl gpg
+  if [ -f /etc/locale.gen ]; then
+    sed -i "s/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/" /etc/locale.gen
+    locale-gen
+  fi
   touch /boot/firmware/ssh
   echo "pi:$1" | chpasswd
+  systemctl disable userconfig.service 2>/dev/null || true
+  systemctl enable getty@tty1.service 2>/dev/null || true
+  rm -f /etc/ssh/sshd_config.d/rename_user.conf /var/lib/userconf-pi/autologin
 ' _ "$PI_PASSWORD"
 
 sudo cp "$(dirname "$0")/setup_yaroc.sh" "$MOUNT_POINT/tmp/setup_yaroc.sh"
