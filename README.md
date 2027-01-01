@@ -135,8 +135,27 @@ pip install yaroc
 pip install --pre yaroc
 ```
 
+## Prebuilt Raspberry Pi image
+
+Prebuilt Raspberry Pi OS images with `yaroc[display]`, `meshtasticd`, SPI/I2C/UART enabled, and systemd services pre-installed are attached to [GitHub Releases](https://github.com/sokolpezinok/yaroc/releases):
+
+- **`yaroc-raspios-arm64-<version>.img.xz`**: Raspberry Pi 3, 4, Zero 2 W (64-bit)
+- **`yaroc-raspios-armhf-<version>.img.xz`**: Raspberry Pi 2 (32-bit, ARMv7+)
+
+Flash the image to a microSD card (4 GiB or larger) using Raspberry Pi Imager or `dd`. If using Raspberry Pi Imager's OS customization, **keep the username as `pi`**—the preinstalled tools, sample configs (`/home/pi/.config/yaroc/`), and systemd services expect user `pi`.
+
 > [!WARNING]
-> If you use the prebuilt Raspberry Pi image, SSH is enabled with default user `pi` and password `yaroc` and sample configs are installed in `/home/pi/.config/yaroc/`. Change the `pi` password (`passwd`) before connecting the Pi to a shared race network.
+> SSH is enabled by default with user `pi` and password `yaroc`. Change the `pi` password (`passwd`) before connecting the Pi to a shared race network.
+
+All YAROC services are disabled by default. After editing `/home/pi/.config/yaroc/yarocd.toml` or `/home/pi/.config/yaroc/send-punch.toml`, enable the service(s) for your unit:
+
+```sh
+sudo systemctl enable --now yarocd        # finish-area unit
+# or:
+sudo systemctl enable --now send-punch    # online control unit
+# optional, if using a RAK6421 + RAK13300 LoRa HAT in slot 2:
+sudo systemctl enable --now meshtasticd
+```
 
 # Installation on RAK devices
 
