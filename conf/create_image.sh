@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 # Configuration
 IMAGE_TYPE=${IMAGE_TYPE:-lite} # "lite" or "desktop"
 DEB_ARCH=${DEB_ARCH:-armhf}    # "armhf" or "arm64"
@@ -14,26 +16,32 @@ COMPRESS=${COMPRESS:-0}        # Set to 1 to compress output image with xz
 YAROC_WHEEL=${YAROC_WHEEL:-}   # Optional path to .whl file
 YAROC_EXTRAS=${YAROC_EXTRAS:-display} # Optional comma-separated extras (empty for none)
 
+WORK_IMAGE="${OUTPUT_IMAGE}.work"
 LOOP_DEV=""
 COPIED_QEMU=""
 
-cleanup() {
-    echo "Cleaning up..."
+unmount_mounts() {
     if [ -n "$COPIED_QEMU" ] && [ -e "$COPIED_QEMU" ]; then
         sudo rm -f "$COPIED_QEMU" 2>/dev/null || true
         COPIED_QEMU=""
     fi
-    sudo umount -l "$MOUNT_POINT/dev/shm" 2>/dev/null || true
-    sudo umount -l "$MOUNT_POINT/dev/pts" 2>/dev/null || true
-    sudo umount -l "$MOUNT_POINT/proc" 2>/dev/null || true
-    sudo umount -l "$MOUNT_POINT/sys" 2>/dev/null || true
-    sudo umount -l "$MOUNT_POINT/dev" 2>/dev/null || true
-    sudo umount -l "$MOUNT_POINT/boot/firmware" 2>/dev/null || true
-    sudo umount -l "$MOUNT_POINT" 2>/dev/null || true
+    sudo umount "$MOUNT_POINT/dev/shm" 2>/dev/null || sudo umount -l "$MOUNT_POINT/dev/shm" 2>/dev/null || true
+    sudo umount "$MOUNT_POINT/dev/pts" 2>/dev/null || sudo umount -l "$MOUNT_POINT/dev/pts" 2>/dev/null || true
+    sudo umount "$MOUNT_POINT/proc" 2>/dev/null || sudo umount -l "$MOUNT_POINT/proc" 2>/dev/null || true
+    sudo umount "$MOUNT_POINT/sys" 2>/dev/null || sudo umount -l "$MOUNT_POINT/sys" 2>/dev/null || true
+    sudo umount "$MOUNT_POINT/dev" 2>/dev/null || sudo umount -l "$MOUNT_POINT/dev" 2>/dev/null || true
+    sudo umount "$MOUNT_POINT/boot/firmware" 2>/dev/null || sudo umount -l "$MOUNT_POINT/boot/firmware" 2>/dev/null || true
+    sudo umount "$MOUNT_POINT" 2>/dev/null || sudo umount -l "$MOUNT_POINT" 2>/dev/null || true
+}
+
+cleanup() {
+    echo "Cleaning up..."
+    unmount_mounts
     if [ -n "$LOOP_DEV" ]; then
         sudo losetup -d "$LOOP_DEV" 2>/dev/null || true
         LOOP_DEV=""
     fi
+    rm -f "$WORK_IMAGE"
 }
 trap cleanup EXIT
 
@@ -83,18 +91,13 @@ else
     echo "$IMAGE_FILE already exists, skipping download."
 fi
 
-# Extract and resize image
-if [ ! -f "$OUTPUT_IMAGE" ]; then
-    echo "Extracting $IMAGE_FILE to $OUTPUT_IMAGE..."
-    xz -d -c "$IMAGE_FILE" > "${OUTPUT_IMAGE}.tmp"
-    mv "${OUTPUT_IMAGE}.tmp" "$OUTPUT_IMAGE"
-    echo "Expanding $OUTPUT_IMAGE by 2048 MiB..."
-    dd if=/dev/zero bs=1M count=2048 >> "$OUTPUT_IMAGE"
-else
-    echo "$OUTPUT_IMAGE already exists, skipping extraction and expansion."
-fi
+# Extract and resize working image (moved to $OUTPUT_IMAGE only on success)
+echo "Extracting $IMAGE_FILE to $WORK_IMAGE..."
+xz -d -c "$IMAGE_FILE" > "$WORK_IMAGE"
+echo "Expanding $WORK_IMAGE by 2048 MiB..."
+dd if=/dev/zero bs=1M count=2048 >> "$WORK_IMAGE"
 
-LOOP_DEV=$(sudo losetup -fP --show "$OUTPUT_IMAGE")
+LOOP_DEV=$(sudo losetup -fP --show "$WORK_IMAGE")
 echo "Using loop device: $LOOP_DEV"
 
 sudo parted -s "$LOOP_DEV" resizepart 2 100%
@@ -142,7 +145,15 @@ sudo chroot "$MOUNT_POINT" env -i \
   rm -f /etc/ssh/sshd_config.d/rename_user.conf /var/lib/userconf-pi/autologin
 ' _ "$PI_PASSWORD"
 
-sudo cp "$(dirname "$0")/setup_yaroc.sh" "$MOUNT_POINT/tmp/setup_yaroc.sh"
+sudo cp "$SCRIPT_DIR/setup_yaroc.sh" "$MOUNT_POINT/tmp/setup_yaroc.sh"
+sudo mkdir -p "$MOUNT_POINT/tmp/yaroc-conf"
+sudo cp \
+    "$SCRIPT_DIR/send-punch.service" \
+    "$SCRIPT_DIR/yarocd.service" \
+    "$SCRIPT_DIR/send-punch.toml.example" \
+    "$SCRIPT_DIR/yarocd.toml.example" \
+    "$SCRIPT_DIR/01-org.freedesktop.ModemManager1.rules" \
+    "$MOUNT_POINT/tmp/yaroc-conf/"
 
 WHEEL_NAME=""
 if [ -n "$YAROC_WHEEL" ]; then
@@ -171,21 +182,47 @@ sudo chroot "$MOUNT_POINT" env -i \
     HOME=/root \
     DEBIAN_FRONTEND=noninteractive \
     YAROC_REF="$YAROC_REF" \
+    YAROC_CONF_DIR=/tmp/yaroc-conf \
     /tmp/setup_yaroc.sh "$REPO_URL" "$YAROC_SPEC"
 
 sudo sed -i "s|http://archive.raspbian.org/raspbian|http://raspbian.raspberrypi.com/raspbian|g" "$MOUNT_POINT"/etc/apt/sources.list "$MOUNT_POINT"/etc/apt/sources.list.d/* 2>/dev/null || true
-sudo rm -f "$MOUNT_POINT/etc/apt/apt.conf.d/99-ci-retries" "$MOUNT_POINT/tmp/setup_yaroc.sh"
+sudo rm -rf "$MOUNT_POINT/etc/apt/apt.conf.d/99-ci-retries" "$MOUNT_POINT/tmp/setup_yaroc.sh" "$MOUNT_POINT/tmp/yaroc-conf"
 if [ -n "$WHEEL_NAME" ]; then
     sudo rm -f "$MOUNT_POINT/tmp/$WHEEL_NAME"
 fi
 
 echo "Cleaning caches and build dependencies inside chroot..."
-sudo chroot "$MOUNT_POINT" env DEBIAN_FRONTEND=noninteractive bash -c '
+sudo chroot "$MOUNT_POINT" env -i \
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    HOME=/root \
+    DEBIAN_FRONTEND=noninteractive \
+    bash -c '
   set -e
   apt-get purge -y build-essential python3-dev
   apt-get autoremove -y --purge
   apt-get clean
   rm -rf /var/lib/apt/lists/* /root/.cache /home/pi/.cache/uv /tmp/* /var/tmp/*
+'
+
+echo "Running post-cleanup smoke test inside chroot..."
+sudo chroot "$MOUNT_POINT" env -i \
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    HOME=/root \
+    YAROC_EXTRAS="$YAROC_EXTRAS" \
+    bash -c '
+  set -e
+  runuser -u pi -- /home/pi/.local/bin/yarocd --version
+  runuser -u pi -- /home/pi/.local/bin/send-punch --version
+  runuser -u pi -- /home/pi/.local/bin/yaroc --version
+  if ldd "$(command -v meshtasticd)" | grep -q "not found"; then
+    echo "meshtasticd has missing shared libraries!" >&2
+    ldd "$(command -v meshtasticd)" >&2
+    exit 1
+  fi
+  if [[ ",${YAROC_EXTRAS}," == *",display,"* ]]; then
+    runuser -u pi -- /home/pi/.local/share/uv/tools/yaroc/bin/python -c \
+      "from PIL import ImageFont; ImageFont.truetype(\"DejaVuSans.ttf\", 13)"
+  fi
 '
 
 echo "Zeroing free space..."
@@ -194,8 +231,45 @@ sync
 sudo rm -f "$MOUNT_POINT/zero.fill"
 sync
 
-# Unmount before optional compression
-cleanup
+# Unmount filesystems while keeping $LOOP_DEV attached for shrinking
+unmount_mounts
+
+echo "Shrinking root filesystem and image..."
+sudo e2fsck -fy "${LOOP_DEV}p2" || { rc=$?; [ "$rc" -le 1 ]; }
+BLOCK_SIZE=$(sudo dumpe2fs -h "${LOOP_DEV}p2" 2>/dev/null | awk -F: '/^Block size:/ {gsub(/ /,"",$2); print $2}')
+CURRENT_BLOCKS=$(sudo dumpe2fs -h "${LOOP_DEV}p2" 2>/dev/null | awk -F: '/^Block count:/ {gsub(/ /,"",$2); print $2}')
+MIN_BLOCKS=$(sudo resize2fs -P "${LOOP_DEV}p2" 2>/dev/null | awk -F: '/Estimated minimum size/ {gsub(/ /,"",$2); print $2}')
+if [ -z "$BLOCK_SIZE" ] || [ -z "$CURRENT_BLOCKS" ] || [ -z "$MIN_BLOCKS" ]; then
+    echo "Failed to inspect ext4 geometry on ${LOOP_DEV}p2" >&2
+    exit 1
+fi
+# Leave 128 MiB headroom for first boot before rootfs auto-resize runs
+TARGET_BLOCKS=$((MIN_BLOCKS + 128 * 1024 * 1024 / BLOCK_SIZE))
+SHRUNK=0
+if [ "$TARGET_BLOCKS" -lt "$CURRENT_BLOCKS" ]; then
+    sudo resize2fs "${LOOP_DEV}p2" "$TARGET_BLOCKS"
+    sudo e2fsck -fy "${LOOP_DEV}p2" || { rc=$?; [ "$rc" -le 1 ]; }
+    SHRUNK=1
+fi
+
+sudo losetup -d "$LOOP_DEV"
+LOOP_DEV=""
+
+if [ "$SHRUNK" -eq 1 ]; then
+    PART_START_SEC=$(sudo sfdisk -d "$WORK_IMAGE" | awk -F'[=,]' -v p="${WORK_IMAGE}2 :" 'index($0, p) == 1 {gsub(/ /,"",$2); print $2}')
+    if [ -z "$PART_START_SEC" ] || [ "$PART_START_SEC" -le 0 ]; then
+        echo "Failed to determine partition 2 start sector for $WORK_IMAGE" >&2
+        exit 1
+    fi
+    FS_BYTES=$((TARGET_BLOCKS * BLOCK_SIZE))
+    # Round partition size up to 1 MiB boundary with 1 MiB slack beyond the filesystem
+    NEW_PART_SECTORS=$(( (((FS_BYTES + 511) / 512 + 2048 + 2047) / 2048) * 2048 ))
+    echo ",${NEW_PART_SECTORS}" | sudo sfdisk --no-reread -N 2 "$WORK_IMAGE" >/dev/null
+    NEW_IMG_BYTES=$(( (PART_START_SEC + NEW_PART_SECTORS) * 512 ))
+    truncate -s "$NEW_IMG_BYTES" "$WORK_IMAGE"
+fi
+
+mv -f "$WORK_IMAGE" "$OUTPUT_IMAGE"
 trap - EXIT
 
 if [ "$COMPRESS" = "1" ] || [ "$COMPRESS" = "true" ]; then
