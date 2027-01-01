@@ -10,7 +10,6 @@ MOUNT_POINT=${MOUNT_POINT:-rpi_image}
 DATE=${DATE:-2025-12-04}
 PI_PASSWORD=${PI_PASSWORD:-yaroc}
 REPO_URL=${REPO_URL:-https://github.com/sokolpezinok/yaroc}
-YAROC_REF=${YAROC_REF:-master}
 OUTPUT_IMAGE=${OUTPUT_IMAGE:-custom-${DEB_ARCH}.img}
 COMPRESS=${COMPRESS:-0}        # Set to 1 to compress output image with xz
 YAROC_WHEEL=${YAROC_WHEEL:-}   # Optional path to .whl file
@@ -21,22 +20,32 @@ LOOP_DEV=""
 COPIED_QEMU=""
 
 unmount_mounts() {
+    local mode=${1:-strict}
+    local mounts=(
+        "$MOUNT_POINT/dev/shm"
+        "$MOUNT_POINT/dev/pts"
+        "$MOUNT_POINT/proc"
+        "$MOUNT_POINT/sys"
+        "$MOUNT_POINT/dev"
+        "$MOUNT_POINT/boot/firmware"
+        "$MOUNT_POINT"
+    )
     if [ -n "$COPIED_QEMU" ] && [ -e "$COPIED_QEMU" ]; then
         sudo rm -f "$COPIED_QEMU" 2>/dev/null || true
         COPIED_QEMU=""
     fi
-    sudo umount "$MOUNT_POINT/dev/shm" 2>/dev/null || sudo umount -l "$MOUNT_POINT/dev/shm" 2>/dev/null || true
-    sudo umount "$MOUNT_POINT/dev/pts" 2>/dev/null || sudo umount -l "$MOUNT_POINT/dev/pts" 2>/dev/null || true
-    sudo umount "$MOUNT_POINT/proc" 2>/dev/null || sudo umount -l "$MOUNT_POINT/proc" 2>/dev/null || true
-    sudo umount "$MOUNT_POINT/sys" 2>/dev/null || sudo umount -l "$MOUNT_POINT/sys" 2>/dev/null || true
-    sudo umount "$MOUNT_POINT/dev" 2>/dev/null || sudo umount -l "$MOUNT_POINT/dev" 2>/dev/null || true
-    sudo umount "$MOUNT_POINT/boot/firmware" 2>/dev/null || sudo umount -l "$MOUNT_POINT/boot/firmware" 2>/dev/null || true
-    sudo umount "$MOUNT_POINT" 2>/dev/null || sudo umount -l "$MOUNT_POINT" 2>/dev/null || true
+    for mp in "${mounts[@]}"; do
+        if [ "$mode" = "lazy" ]; then
+            sudo umount "$mp" 2>/dev/null || sudo umount -l "$mp" 2>/dev/null || true
+        elif mountpoint -q "$mp"; then
+            sudo umount "$mp"
+        fi
+    done
 }
 
 cleanup() {
     echo "Cleaning up..."
-    unmount_mounts
+    unmount_mounts lazy
     if [ -n "$LOOP_DEV" ]; then
         sudo losetup -d "$LOOP_DEV" 2>/dev/null || true
         LOOP_DEV=""
@@ -181,7 +190,6 @@ sudo chroot "$MOUNT_POINT" env -i \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/root \
     DEBIAN_FRONTEND=noninteractive \
-    YAROC_REF="$YAROC_REF" \
     YAROC_CONF_DIR=/tmp/yaroc-conf \
     /tmp/setup_yaroc.sh "$REPO_URL" "$YAROC_SPEC"
 
@@ -211,16 +219,18 @@ sudo chroot "$MOUNT_POINT" env -i \
     YAROC_EXTRAS="$YAROC_EXTRAS" \
     bash -c '
   set -e
-  runuser -u pi -- /home/pi/.local/bin/yarocd --version
-  runuser -u pi -- /home/pi/.local/bin/send-punch --version
-  runuser -u pi -- /home/pi/.local/bin/yaroc --version
-  if ldd "$(command -v meshtasticd)" | grep -q "not found"; then
+  runuser -u pi -- env HOME=/home/pi /home/pi/.local/bin/yarocd --version
+  runuser -u pi -- env HOME=/home/pi /home/pi/.local/bin/send-punch --version
+  runuser -u pi -- env HOME=/home/pi /home/pi/.local/bin/yaroc --version
+  MESHTASTICD_BIN="$(command -v meshtasticd)"
+  LDD_OUT="$(ldd "$MESHTASTICD_BIN")"
+  if printf '%s\n' "$LDD_OUT" | grep -q "not found"; then
     echo "meshtasticd has missing shared libraries!" >&2
-    ldd "$(command -v meshtasticd)" >&2
+    printf '%s\n' "$LDD_OUT" >&2
     exit 1
   fi
   if [[ ",${YAROC_EXTRAS}," == *",display,"* ]]; then
-    runuser -u pi -- /home/pi/.local/share/uv/tools/yaroc/bin/python -c \
+    runuser -u pi -- env HOME=/home/pi /home/pi/.local/share/uv/tools/yaroc/bin/python -c \
       "from PIL import ImageFont; ImageFont.truetype(\"DejaVuSans.ttf\", 13)"
   fi
 '
@@ -232,7 +242,7 @@ sudo rm -f "$MOUNT_POINT/zero.fill"
 sync
 
 # Unmount filesystems while keeping $LOOP_DEV attached for shrinking
-unmount_mounts
+unmount_mounts strict
 
 echo "Shrinking root filesystem and image..."
 sudo e2fsck -fy "${LOOP_DEV}p2" || { rc=$?; [ "$rc" -le 1 ]; }
