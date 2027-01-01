@@ -1,7 +1,7 @@
 use napi_derive::napi;
 use serde::{Deserialize, Serialize};
 use yaroc_common::punch::{SiPunch as SiPunchRs, SiPunchMode as SiPunchModeRs};
-use yaroc_receiver::logs::SiPunchLog as SiPunchLogRs;
+use yaroc_host::logs::SiPunchLog as SiPunchLogRs;
 
 use crate::status::{HostInfo, LoraSignalInfo};
 
@@ -100,8 +100,8 @@ impl From<SiPunchLogRs> for SiPunchLog {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use yaroc_receiver::meshtastic::LoraSignalInfo as LoraSignalInfoRs;
-    use yaroc_receiver::system_info::{HostInfo as HostInfoRs, MacAddress};
+    use yaroc_host::meshtastic::LoraSignalInfo as LoraSignalInfoRs;
+    use yaroc_host::system_info::{HostInfo as HostInfoRs, MacAddress};
 
     #[test]
     fn test_si_punch_mode_conversions_and_serialization() {

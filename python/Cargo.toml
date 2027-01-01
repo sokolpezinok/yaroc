@@ -6,7 +6,7 @@ rust-version = { workspace = true }
 
 [features]
 default = ["udev"]
-udev = ["yaroc-receiver/udev"]
+udev = ["yaroc-host/udev"]
 
 [dependencies]
 
@@ -38,7 +38,7 @@ toml = "1.1"
 roxmltree = "0.20"
 
 yaroc-common = { workspace = true, features = ["std"] }
-yaroc-receiver = { workspace = true }
+yaroc-host = { workspace = true }
 
 [lib]
 name = "yaroc_rs"

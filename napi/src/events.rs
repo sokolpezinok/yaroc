@@ -1,9 +1,9 @@
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Mutex;
-use yaroc_receiver::logs::CellularLogMessage;
-use yaroc_receiver::state::{Event as EventRs, NodeInfo as NodeInfoRs};
-use yaroc_receiver::system_info::MacAddress;
+use yaroc_host::logs::CellularLogMessage;
+use yaroc_host::state::{Event as EventRs, NodeInfo as NodeInfoRs};
+use yaroc_host::system_info::MacAddress;
 
 use crate::punch::SiPunchLog;
 use crate::status::{
@@ -155,16 +155,14 @@ mod tests {
     use yaroc_common::status::{
         CellNetworkType as CellNetworkTypeRs, CellSignalInfo as CellSignalInfoRs, MiniCallHome,
     };
-    use yaroc_receiver::logs::MiniCallHomeLog;
-    use yaroc_receiver::meshtastic::{
-        LoraSignalInfo as LoraSignalInfoRs, MeshtasticLog, MshMetrics,
-    };
-    use yaroc_receiver::mqtt::Message as MqttMessage;
-    use yaroc_receiver::state::{
+    use yaroc_host::logs::MiniCallHomeLog;
+    use yaroc_host::meshtastic::{LoraSignalInfo as LoraSignalInfoRs, MeshtasticLog, MshMetrics};
+    use yaroc_host::mqtt::Message as MqttMessage;
+    use yaroc_host::state::{
         CellularState as CellularStateRs, FleetState, MeshtasticState as MeshtasticStateRs,
         SignalInfo as SignalInfoRs,
     };
-    use yaroc_receiver::system_info::HostInfo as HostInfoRs;
+    use yaroc_host::system_info::HostInfo as HostInfoRs;
 
     fn test_ts() -> DateTime<FixedOffset> {
         DateTime::parse_from_rfc3339("2026-06-19T10:00:00+02:00").unwrap()

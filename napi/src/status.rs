@@ -4,12 +4,12 @@ use yaroc_common::status::{
     CellNetworkType as CellNetworkTypeRs, CellSignalInfo as CellSignalInfoRs,
     SignalStrength as SignalStrengthRs,
 };
-use yaroc_receiver::meshtastic::LoraSignalInfo as LoraSignalInfoRs;
-use yaroc_receiver::state::{
+use yaroc_host::meshtastic::LoraSignalInfo as LoraSignalInfoRs;
+use yaroc_host::state::{
     CellularState as CellularStateRs, MeshtasticState as MeshtasticStateRs, NodeInfo as NodeInfoRs,
     SignalInfo as SignalInfoRs,
 };
-use yaroc_receiver::system_info::HostInfo as HostInfoRs;
+use yaroc_host::system_info::HostInfo as HostInfoRs;
 
 /// Qualitative signal quality level (`0` disconnected to `4` excellent).
 #[napi]

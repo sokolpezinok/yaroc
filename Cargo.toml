@@ -6,9 +6,9 @@ members = [
   "nrf52840/bootloader",
   "nrf52840/installer",
   "python",
-  "receiver",
+  "host",
 ]
-default-members = ["common", "napi", "python", "receiver"]
+default-members = ["common", "napi", "python", "host"]
 resolver = "3"
 
 [workspace.dependencies]
@@ -47,7 +47,7 @@ tokio-serial = "5.4.5"
 tokio-stream = "0.1"
 tokio-util = { version = "0.7" }
 yaroc-common = { path = "common", version = "^0.1.0" }
-yaroc-receiver = { path = "receiver", version = "^0.1.0", default-features = false }
+yaroc-host = { path = "host", version = "^0.1.0", default-features = false }
 
 [workspace.package]
 edition = "2024"

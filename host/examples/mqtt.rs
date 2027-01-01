@@ -1,9 +1,9 @@
 use clap::Parser;
 use log::{error, info};
-use yaroc_receiver::message_handler::MessageHandlerBuilder;
-use yaroc_receiver::mqtt::MqttConfig;
-use yaroc_receiver::state::Event;
-use yaroc_receiver::system_info::MacAddress;
+use yaroc_host::message_handler::MessageHandlerBuilder;
+use yaroc_host::mqtt::MqttConfig;
+use yaroc_host::state::Event;
+use yaroc_host::system_info::MacAddress;
 
 #[derive(Parser, Debug)]
 struct Args {

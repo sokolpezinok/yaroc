@@ -2,8 +2,8 @@ use chrono::FixedOffset;
 use napi_derive::napi;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
-use yaroc_receiver::mqtt::MqttConfig as MqttConfigRs;
-use yaroc_receiver::system_info::MacAddress;
+use yaroc_host::mqtt::MqttConfig as MqttConfigRs;
+use yaroc_host::system_info::MacAddress;
 
 /// Maps a human-readable node name to its MAC address.
 #[napi(object)]

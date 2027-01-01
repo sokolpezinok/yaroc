@@ -17,7 +17,7 @@ serde = { workspace = true }
 serde_json = "1.0"
 tokio-util = { workspace = true }
 yaroc-common = { workspace = true, features = ["std"] }
-yaroc-receiver = { workspace = true }
+yaroc-host = { workspace = true }
 
 [build-dependencies]
 napi-build = "2.3"

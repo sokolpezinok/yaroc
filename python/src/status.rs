@@ -4,10 +4,10 @@ use meshtastic::protobufs::ServiceEnvelope;
 use pyo3::{exceptions::PyValueError, prelude::*};
 
 use yaroc_common::status::SignalStrength;
-use yaroc_receiver::logs::CellularLogMessage as CellularLogMessageRs;
-use yaroc_receiver::meshtastic::{MESHTASTIC_MQTT_PREFIX, MeshtasticLog as MeshtasticLogRs};
-use yaroc_receiver::state::NodeInfo as NodeInfoRs;
-use yaroc_receiver::system_info::{HostInfo as HostInfoRs, MacAddress};
+use yaroc_host::logs::CellularLogMessage as CellularLogMessageRs;
+use yaroc_host::meshtastic::{MESHTASTIC_MQTT_PREFIX, MeshtasticLog as MeshtasticLogRs};
+use yaroc_host::state::NodeInfo as NodeInfoRs;
+use yaroc_host::system_info::{HostInfo as HostInfoRs, MacAddress};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 #[pyclass(module = "yaroc.rs", frozen, eq)]

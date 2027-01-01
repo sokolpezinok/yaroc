@@ -16,14 +16,14 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::{io::AsyncWriteExt, sync::Mutex};
 use tokio_serial::{SerialPortBuilderExt, SerialStream};
 use tokio_stream::wrappers::UnboundedReceiverStream;
-use yaroc_receiver::error::Error;
+use yaroc_host::error::Error;
 
 use crate::message_handler::MeshtasticPunches;
 use crate::punch::SiPunchLog;
 use crate::status::MeshtasticLog;
 use yaroc_common::si_uart::BAUD_RATE;
-use yaroc_receiver::si_uart::SportIdentFactory;
-use yaroc_receiver::usb_serial_manager::UsbSerialFactory;
+use yaroc_host::si_uart::SportIdentFactory;
+use yaroc_host::usb_serial_manager::UsbSerialFactory;
 
 type ReadMutex<R> = Arc<Mutex<BufReader<ReadHalf<R>>>>;
 type WriteMutex<W> = Arc<Mutex<WriteHalf<W>>>;

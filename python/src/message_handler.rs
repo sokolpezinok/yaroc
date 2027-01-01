@@ -7,14 +7,14 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
 
-use yaroc_receiver::meshtastic::MESHTASTIC_MQTT_PREFIX;
-use yaroc_receiver::message_handler::{
+use yaroc_host::meshtastic::MESHTASTIC_MQTT_PREFIX;
+use yaroc_host::message_handler::{
     FakePunchConfig, MessageHandler as MessageHandlerRs,
     MessageHandlerBuilder as MessageHandlerBuilderRs, SportIdentConfig, UsbSerialConfig,
 };
-use yaroc_receiver::mqtt::MqttConfig as MqttConfigRs;
-use yaroc_receiver::state::Event as EventRs;
-use yaroc_receiver::system_info::MacAddress;
+use yaroc_host::mqtt::MqttConfig as MqttConfigRs;
+use yaroc_host::state::Event as EventRs;
+use yaroc_host::system_info::MacAddress;
 
 use crate::punch::{SiPunch, SiPunchLog};
 use crate::serial_client::PyUsbSerialFactory;

@@ -1,8 +1,6 @@
 use clap::Parser;
 use log::{error, info, warn};
-use yaroc_receiver::{
-    message_handler::MessageHandlerBuilder, state::Event, system_info::MacAddress,
-};
+use yaroc_host::{message_handler::MessageHandlerBuilder, state::Event, system_info::MacAddress};
 
 #[derive(Parser, Debug)]
 struct Args {

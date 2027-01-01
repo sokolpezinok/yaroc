@@ -2,7 +2,7 @@
 
 use clap::Parser;
 use log::{error, info};
-use yaroc_receiver::{
+use yaroc_host::{
     message_handler::{MessageHandlerBuilder, SportIdentConfig, UsbSerialConfig},
     state::Event,
     system_info::MacAddress,

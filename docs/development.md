@@ -16,7 +16,7 @@ Install Rust via [rustup](https://rustup.rs/):
 
 The toolchain version is pinned in `rust-toolchain.toml` and selected automatically by Cargo.
 
-## Pure Rust Crates (`common`, `receiver`)
+## Pure Rust Crates (`common`, `host`)
 
 From the repository root:
 
@@ -24,7 +24,7 @@ From the repository root:
 cargo check
 cargo test
 cargo build -p yaroc-common
-cargo build -p yaroc-receiver
+cargo build -p yaroc-host
 ```
 
 ## nRF52840 Firmware
