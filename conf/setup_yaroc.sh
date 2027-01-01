@@ -5,6 +5,7 @@ set -e
 REPO_URL=${1:-"https://github.com/sokolpezinok/yaroc"}
 YAROC_SPEC=${2:-${YAROC_SPEC:-"yaroc[display]"}}
 YAROC_REF=${YAROC_REF:-}
+YAROC_CONF_DIR=${YAROC_CONF_DIR:-}
 
 if [ ! -d "/etc/systemd/system" ]; then
     echo "Error: This script must be run on a system with /etc/systemd/system directory."
@@ -15,9 +16,9 @@ export DEBIAN_FRONTEND=noninteractive
 
 echo "Installing and configuring meshtasticd..."
 apt update
-apt install -y --no-install-recommends curl gpg git ca-certificates
+apt install -y --no-install-recommends curl gpg git ca-certificates fonts-dejavu-core
 
-# Enable SPI and I2C for RAK6421 Pi HAT
+# Enable SPI, I2C (RAK6421 Pi HAT), and hardware UART (/dev/serial0)
 CONFIG_TXT=""
 if [ -f /boot/firmware/config.txt ]; then
   CONFIG_TXT=/boot/firmware/config.txt
@@ -27,6 +28,18 @@ fi
 if [ -n "$CONFIG_TXT" ]; then
   grep -q "^dtparam=spi=on" "$CONFIG_TXT" || echo "dtparam=spi=on" >> "$CONFIG_TXT"
   grep -q "^dtparam=i2c_arm=on" "$CONFIG_TXT" || echo "dtparam=i2c_arm=on" >> "$CONFIG_TXT"
+  grep -q "^enable_uart=1" "$CONFIG_TXT" || echo "enable_uart=1" >> "$CONFIG_TXT"
+fi
+
+# Disable Linux serial console so /dev/serial0 is free for CP2102 / SIM7020
+CMDLINE_TXT=""
+if [ -f /boot/firmware/cmdline.txt ]; then
+  CMDLINE_TXT=/boot/firmware/cmdline.txt
+elif [ -f /boot/cmdline.txt ]; then
+  CMDLINE_TXT=/boot/cmdline.txt
+fi
+if [ -n "$CMDLINE_TXT" ]; then
+  sed -i -E 's/(^| )console=(serial[0-9]+|ttyAMA[0-9]+|ttyS[0-9]+)(,[^ ]*)?//g; s/^ +//' "$CMDLINE_TXT"
 fi
 
 # Install meshtasticd
@@ -40,8 +53,12 @@ fi
 REPO_TARGET="${OS_TYPE}_${DEB_VERSION}"
 
 echo "Configuring meshtasticd repository for ${REPO_TARGET} (${ARCH})..."
-echo "deb https://download.opensuse.org/repositories/network:/Meshtastic:/beta/${REPO_TARGET}/ /" > /etc/apt/sources.list.d/network:Meshtastic:beta.list
-curl -fsSL "https://download.opensuse.org/repositories/network:Meshtastic:beta/${REPO_TARGET}/Release.key" | gpg --dearmor > /etc/apt/trusted.gpg.d/network_Meshtastic_beta.gpg
+mkdir -p /usr/share/keyrings
+curl -fsSL "https://download.opensuse.org/repositories/network:Meshtastic:beta/${REPO_TARGET}/Release.key" \
+  | gpg --dearmor --yes -o /usr/share/keyrings/meshtastic-beta.gpg
+rm -f /etc/apt/trusted.gpg.d/network_Meshtastic_beta.gpg
+echo "deb [signed-by=/usr/share/keyrings/meshtastic-beta.gpg] https://download.opensuse.org/repositories/network:/Meshtastic:/beta/${REPO_TARGET}/ /" \
+  > /etc/apt/sources.list.d/network:Meshtastic:beta.list
 apt update
 apt install -y --no-install-recommends meshtasticd
 
@@ -95,26 +112,38 @@ runuser -u pi -- bash -c '
   fi
 ' _ "$YAROC_SPEC"
 
-echo "Cloning $REPO_URL..."
-TEMP_DIR=$(mktemp -d)
-if [ -n "$YAROC_REF" ]; then
-    git clone --depth 1 --branch "$YAROC_REF" "$REPO_URL" "$TEMP_DIR"
+TEMP_DIR=""
+if [ -n "$YAROC_CONF_DIR" ]; then
+    CONF_DIR="$YAROC_CONF_DIR"
 else
-    git clone --depth 1 "$REPO_URL" "$TEMP_DIR"
+    echo "Cloning $REPO_URL..."
+    TEMP_DIR=$(mktemp -d)
+    if [ -n "$YAROC_REF" ]; then
+        git clone --depth 1 --branch "$YAROC_REF" "$REPO_URL" "$TEMP_DIR"
+    else
+        git clone --depth 1 "$REPO_URL" "$TEMP_DIR"
+    fi
+    CONF_DIR="$TEMP_DIR/conf"
 fi
 
 echo "Copying service files to /etc/systemd/system/..."
-cp "$TEMP_DIR/conf/send-punch.service" "/etc/systemd/system/"
-cp "$TEMP_DIR/conf/yarocd.service" "/etc/systemd/system/"
+cp "$CONF_DIR/send-punch.service" "/etc/systemd/system/"
+cp "$CONF_DIR/yarocd.service" "/etc/systemd/system/"
+
+echo "Installing ModemManager polkit rule..."
+mkdir -p /etc/polkit-1/rules.d
+cp "$CONF_DIR/01-org.freedesktop.ModemManager1.rules" "/etc/polkit-1/rules.d/"
 
 echo "Reloading systemd manager configuration..."
 systemctl daemon-reload || true
 
 echo "Copying sample configuration files to /home/pi/.config/yaroc/..."
 mkdir -p /home/pi/.config/yaroc
-[ -f /home/pi/.config/yaroc/send-punch.toml ] || cp "$TEMP_DIR/conf/send-punch.toml.example" "/home/pi/.config/yaroc/send-punch.toml"
-[ -f /home/pi/.config/yaroc/yarocd.toml ] || cp "$TEMP_DIR/conf/yarocd.toml.example" "/home/pi/.config/yaroc/yarocd.toml"
+[ -f /home/pi/.config/yaroc/send-punch.toml ] || cp "$CONF_DIR/send-punch.toml.example" "/home/pi/.config/yaroc/send-punch.toml"
+[ -f /home/pi/.config/yaroc/yarocd.toml ] || cp "$CONF_DIR/yarocd.toml.example" "/home/pi/.config/yaroc/yarocd.toml"
 chown -R pi:pi /home/pi/.config
 
-rm -rf "$TEMP_DIR"
+if [ -n "$TEMP_DIR" ]; then
+    rm -rf "$TEMP_DIR"
+fi
 echo "YAROC services installed."
