@@ -628,4 +628,131 @@ mod tests {
         let e4 = timeout(Duration::from_secs(1), handler.next_event()).await.unwrap().unwrap();
         assert!(matches!(e4, Event::NodeDisconnected { mac_address, .. } if mac_address == mac));
     }
+
+    async fn setup_e2e_mqtt() -> (
+        crate::mqtt::test_broker::FakeMqttBroker,
+        crate::mqtt::MqttClient,
+        tokio::task::JoinHandle<()>,
+        tokio::task::JoinHandle<()>,
+        tokio::sync::mpsc::UnboundedReceiver<Event>,
+        MacAddress,
+    ) {
+        let broker = crate::mqtt::test_broker::FakeMqttBroker::start().await;
+        let mac = MacAddress::Full(0x001122334455);
+        let cfg = MqttConfig {
+            url: "127.0.0.1".to_owned(),
+            port: broker.port,
+            ..Default::default()
+        };
+        let mut handler = MessageHandlerBuilder::new()
+            .with_dns(vec![("ctrl1".to_owned(), mac)])
+            .with_mqtt_configs(vec![cfg.clone()])
+            .build();
+        let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
+        let handler_task = tokio::spawn(async move {
+            while let Ok(ev) = handler.next_event().await {
+                if event_tx.send(ev).is_err() {
+                    break;
+                }
+            }
+        });
+
+        let client =
+            crate::mqtt::MqttClient::new("ctrl1", "001122334455", cfg, Duration::from_millis(10));
+        let client_task = tokio::spawn({
+            let client = client.clone();
+            async move { client.run_loop().await }
+        });
+
+        broker.wait_for_subscriptions(3, Duration::from_secs(2)).await;
+        broker.wait_for_connections(2, Duration::from_secs(2)).await;
+        (broker, client, client_task, handler_task, event_rx, mac)
+    }
+
+    #[tokio::test]
+    async fn test_e2e_mqtt_client_to_message_handler_punch_and_status() {
+        let (_broker, client, client_task, handler_task, mut event_rx, mac) =
+            setup_e2e_mqtt().await;
+
+        let punch_time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.793+01:00").unwrap();
+        let raw = SiPunch::new_send_last_record(1715004, 47, punch_time, SiPunchMode::Control).raw;
+        client.publish_punch(&raw, "001122334455").await.unwrap();
+
+        let e1 = timeout(Duration::from_secs(2), event_rx.recv()).await.unwrap().unwrap();
+        match e1 {
+            Event::SiPunches(logs) => {
+                assert_eq!(logs.len(), 1);
+                assert_eq!(logs[0].punch.card, 1715004);
+                assert_eq!(logs[0].punch.code, 47);
+            }
+            other => panic!("Expected Event::SiPunches, got {other:?}"),
+        }
+        let e2 = timeout(Duration::from_secs(2), event_rx.recv()).await.unwrap().unwrap();
+        assert!(matches!(
+            e2,
+            Event::NodeConnected { mac_address, name } if mac_address == mac && name == "ctrl1"
+        ));
+
+        let mch = crate::test_utils::mini_call_home_bytes(Default::default());
+        client.publish_status(mch, "001122334455").await.unwrap();
+        let e3 = timeout(Duration::from_secs(2), event_rx.recv()).await.unwrap().unwrap();
+        assert!(matches!(e3, Event::CellularLog(_)));
+
+        client_task.abort();
+        handler_task.abort();
+    }
+
+    #[tokio::test]
+    async fn test_e2e_mqtt_client_abrupt_disconnect_triggers_last_will() {
+        let (_broker, client, client_task, handler_task, mut event_rx, mac) =
+            setup_e2e_mqtt().await;
+
+        let punch_time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.793+01:00").unwrap();
+        let raw = SiPunch::new_send_last_record(1715004, 47, punch_time, SiPunchMode::Control).raw;
+        client.publish_punch(&raw, "001122334455").await.unwrap();
+
+        // Drain SiPunches + NodeConnected
+        let _ = timeout(Duration::from_secs(2), event_rx.recv()).await.unwrap().unwrap();
+        let connected = timeout(Duration::from_secs(2), event_rx.recv()).await.unwrap().unwrap();
+        assert!(matches!(connected, Event::NodeConnected { .. }));
+
+        // Abrupt close without DISCONNECT triggers broker Last Will
+        client_task.abort();
+        let _ = client_task.await;
+        drop(client);
+
+        let disc_log = timeout(Duration::from_secs(2), event_rx.recv()).await.unwrap().unwrap();
+        assert!(matches!(disc_log, Event::CellularLog(_)));
+        let disc_ev = timeout(Duration::from_secs(2), event_rx.recv()).await.unwrap().unwrap();
+        assert!(matches!(
+            disc_ev,
+            Event::NodeDisconnected { mac_address, name } if mac_address == mac && name == "ctrl1"
+        ));
+
+        handler_task.abort();
+    }
+
+    #[tokio::test]
+    async fn test_e2e_mqtt_client_graceful_disconnect_suppresses_last_will() {
+        let (_broker, client, client_task, handler_task, mut event_rx, _mac) =
+            setup_e2e_mqtt().await;
+
+        let punch_time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.793+01:00").unwrap();
+        let raw = SiPunch::new_send_last_record(1715004, 47, punch_time, SiPunchMode::Control).raw;
+        client.publish_punch(&raw, "001122334455").await.unwrap();
+
+        // Drain SiPunches + NodeConnected
+        let _ = timeout(Duration::from_secs(2), event_rx.recv()).await.unwrap().unwrap();
+        let connected = timeout(Duration::from_secs(2), event_rx.recv()).await.unwrap().unwrap();
+        assert!(matches!(connected, Event::NodeConnected { .. }));
+
+        // Graceful MQTT DISCONNECT suppresses the broker's Last Will
+        client.disconnect().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        client_task.abort();
+
+        assert!(timeout(Duration::from_millis(150), event_rx.recv()).await.is_err());
+
+        handler_task.abort();
+    }
 }
