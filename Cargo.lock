@@ -3483,7 +3483,7 @@ dependencies = [
 
 [[package]]
 name = "yaroc-python"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "bytes",
  "chrono",
