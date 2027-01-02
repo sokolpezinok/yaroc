@@ -100,6 +100,17 @@ impl MqttReceiver {
         Self,
         impl Stream<Item = crate::Result<Message>> + Send + 'static,
     ) {
+        Self::new_with_reconnect_delay(config, macs, Duration::from_secs(5))
+    }
+
+    pub(crate) fn new_with_reconnect_delay<'a, I: Iterator<Item = &'a MacAddress>>(
+        config: MqttConfig,
+        macs: I,
+        reconnect_delay: Duration,
+    ) -> (
+        Self,
+        impl Stream<Item = crate::Result<Message>> + Send + 'static,
+    ) {
         let client_id = format!("yaroc-{}", Uuid::new_v4());
         let mqttoptions = config.to_mqtt_options(client_id);
 
@@ -119,12 +130,12 @@ impl MqttReceiver {
         };
         let stream = futures::stream::unfold(
             (event_loop, stream_handler),
-            |(mut event_loop, mut handler)| async move {
+            move |(mut event_loop, mut handler)| async move {
                 loop {
                     let Ok(event) = event_loop.poll().await else {
                         error!("MQTT Connection error");
                         // TODO: consider also exponential backoff up to the "keep alive" value.
-                        tokio::time::sleep(Duration::from_secs(5)).await;
+                        tokio::time::sleep(reconnect_delay).await;
                         continue;
                     };
                     if let Some(msg) = handler.process_mqtt_event(event).await {
@@ -366,12 +377,150 @@ mod test {
 
     #[tokio::test]
     async fn test_publish_meshtastic_service_envelope() {
-        let (receiver, _stream) = MqttReceiver::new(Default::default(), [].iter());
+        use futures::StreamExt as _;
+        use std::pin::pin;
+
+        use crate::mqtt::test_broker::FakeMqttBroker;
+
+        let broker = FakeMqttBroker::start().await;
+        let cfg = MqttConfig {
+            url: "127.0.0.1".to_owned(),
+            port: broker.port,
+            ..Default::default()
+        };
+        let (receiver, stream) =
+            MqttReceiver::new_with_reconnect_delay(cfg, [].iter(), Duration::from_millis(10));
+        let stream_task = tokio::spawn(async move {
+            let mut stream = pin!(stream);
+            while stream.next().await.is_some() {}
+        });
+
+        broker.wait_for_connections(1, Duration::from_secs(2)).await;
+
         let envelope = ServiceEnvelope {
             packet: None,
             channel_id: "test_chan".to_string(),
             gateway_id: "!12345678".to_string(),
         };
-        assert!(receiver.publish_meshtastic_service_envelope(envelope).await.is_ok());
+        let expected_bytes = envelope.encode_to_vec();
+        receiver.publish_meshtastic_service_envelope(envelope).await.unwrap();
+
+        broker.wait_for_publishes(1, Duration::from_secs(2)).await;
+        let pubs = broker.state.publishes.lock().await;
+        assert_eq!(
+            pubs[0],
+            ("yar/2/e/test_chan/!12345678".to_owned(), expected_bytes, 0)
+        );
+        stream_task.abort();
+    }
+
+    #[tokio::test]
+    async fn test_receiver_subscribes_and_receives_messages_over_tcp() {
+        use futures::StreamExt as _;
+        use std::pin::pin;
+
+        use crate::mqtt::test_broker::FakeMqttBroker;
+
+        let broker = FakeMqttBroker::start().await;
+        let cfg = MqttConfig {
+            url: "127.0.0.1".to_owned(),
+            port: broker.port,
+            meshtastic_channel: Some("cha".to_owned()),
+            ..Default::default()
+        };
+        let macs = [
+            MacAddress::Full(0xdeadbeef9876),
+            MacAddress::Meshtastic(0x12345678),
+        ];
+        let (_receiver, stream) =
+            MqttReceiver::new_with_reconnect_delay(cfg, macs.iter(), Duration::from_millis(10));
+        let (msg_tx, mut msg_rx) = tokio::sync::mpsc::unbounded_channel();
+        let stream_task = tokio::spawn(async move {
+            let mut stream = pin!(stream);
+            while let Some(item) = stream.next().await {
+                let _ = msg_tx.send(item);
+            }
+        });
+
+        broker.wait_for_subscriptions(5, Duration::from_secs(2)).await;
+        assert_eq!(
+            broker.subscriptions().await,
+            vec![
+                "yar/deadbeef9876/status",
+                "yar/deadbeef9876/p",
+                "yar/deadbeef9876/will",
+                "yar/2/e/serial/!12345678",
+                "yar/2/e/cha/!12345678",
+            ]
+        );
+
+        broker.publish("yar/deadbeef9876/p", b"punch").await;
+        broker.publish("yar/2/e/serial/!12345678", b"msh").await;
+
+        let msg1 = tokio::time::timeout(Duration::from_secs(2), msg_rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            msg1,
+            Message::Punches(mac, _, payload) if mac == macs[0] && payload == b"punch"
+        ));
+
+        let msg2 = tokio::time::timeout(Duration::from_secs(2), msg_rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            msg2,
+            Message::MeshtasticSerial(mac, _, payload) if mac == macs[1] && payload == b"msh"
+        ));
+
+        stream_task.abort();
+    }
+
+    #[tokio::test]
+    async fn test_receiver_resubscribes_after_broker_disconnect() {
+        use futures::StreamExt as _;
+        use std::pin::pin;
+
+        use crate::mqtt::test_broker::FakeMqttBroker;
+
+        let broker = FakeMqttBroker::start().await;
+        let cfg = MqttConfig {
+            url: "127.0.0.1".to_owned(),
+            port: broker.port,
+            ..Default::default()
+        };
+        let mac = MacAddress::Full(0xdeadbeef9876);
+        let (_receiver, stream) =
+            MqttReceiver::new_with_reconnect_delay(cfg, [mac].iter(), Duration::from_millis(10));
+
+        let (msg_tx, mut msg_rx) = tokio::sync::mpsc::unbounded_channel();
+        let stream_task = tokio::spawn(async move {
+            let mut stream = pin!(stream);
+            while let Some(item) = stream.next().await {
+                let _ = msg_tx.send(item);
+            }
+        });
+
+        broker.wait_for_subscriptions(3, Duration::from_secs(2)).await;
+        broker.drop_all_connections();
+        broker.wait_for_connections(2, Duration::from_secs(2)).await;
+        broker.wait_for_subscriptions(6, Duration::from_secs(2)).await;
+
+        broker.publish("yar/deadbeef9876/status", b"alive").await;
+        let msg = tokio::time::timeout(Duration::from_secs(2), msg_rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            msg,
+            Message::CellularStatus(m, _, payload) if m == mac && payload == b"alive"
+        ));
+
+        stream_task.abort();
     }
 }
