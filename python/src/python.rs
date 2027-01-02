@@ -9,12 +9,21 @@ pub fn get_tokio_rt() -> &'static Runtime {
     &RT
 }
 
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 pub async fn run_on_tokio<F, O>(f: F) -> O
 where
     F: std::future::Future<Output = O> + Send + 'static,
     O: Send + 'static,
 {
-    get_tokio_rt().spawn(f).await.unwrap()
+    let mut guard = AbortOnDrop(get_tokio_rt().spawn(f));
+    (&mut guard.0).await.unwrap()
 }
 
 #[pyclass(module = "yaroc.rs", frozen, eq, eq_int)]
@@ -87,6 +96,8 @@ pub mod rs {
     use crate::message_handler::{
         Event, MeshtasticPunches, MessageHandler, MessageHandlerBuilder, MqttConfig,
     };
+    #[pymodule_export]
+    use crate::mqtt_client::MqttClient;
     #[pymodule_export]
     use crate::punch::{SiPunch, SiPunchLog};
     #[pymodule_export]

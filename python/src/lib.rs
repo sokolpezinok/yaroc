@@ -1,6 +1,7 @@
 mod config;
 mod gnss_geotag;
 mod message_handler;
+mod mqtt_client;
 mod punch;
 mod python;
 mod serial_client;
