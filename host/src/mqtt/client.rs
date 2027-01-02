@@ -127,248 +127,16 @@ impl MqttClient {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::Ordering;
     use std::time::Duration;
 
     use femtopb::Message as _;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::{TcpListener, TcpStream};
-    use tokio::sync::{Mutex, Notify};
+    use rumqttc::QoS;
     use yaroc_common::proto::{Disconnected, Punches, Status, status::Msg};
 
     use super::*;
+    use crate::mqtt::test_broker::FakeMqttBroker;
     use crate::mqtt::{encode_disconnected_status, encode_punch};
-
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    struct CapturedConnect {
-        clean_session: bool,
-        client_id: String,
-        will: Option<(String, Vec<u8>, u8)>,
-        username: Option<String>,
-        password: Option<Vec<u8>>,
-    }
-
-    #[derive(Default)]
-    struct BrokerState {
-        connections: AtomicUsize,
-        connected_notify: Notify,
-        publishes: Mutex<Vec<(String, Vec<u8>, u8)>>,
-        publish_notify: Notify,
-        connects: Mutex<Vec<CapturedConnect>>,
-        sessions: Mutex<HashSet<String>>,
-        drop_next_before_connack: AtomicBool,
-        blackhole_first_conn: AtomicBool,
-        drop_notify: Notify,
-    }
-
-    struct FakeMqttBroker {
-        port: u16,
-        state: Arc<BrokerState>,
-        task: tokio::task::JoinHandle<()>,
-    }
-
-    impl FakeMqttBroker {
-        async fn start() -> Self {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let port = listener.local_addr().unwrap().port();
-            let state = Arc::new(BrokerState::default());
-            let task_state = state.clone();
-            let task = tokio::spawn(async move {
-                loop {
-                    let Ok((stream, _)) = listener.accept().await else {
-                        break;
-                    };
-                    let conn_state = task_state.clone();
-                    tokio::spawn(async move {
-                        handle_client(stream, conn_state).await;
-                    });
-                }
-            });
-            Self { port, state, task }
-        }
-
-        fn drop_all_connections(&self) {
-            self.state.drop_notify.notify_waiters();
-        }
-
-        async fn wait_for_connections(&self, min_count: usize, timeout: Duration) {
-            tokio::time::timeout(timeout, async {
-                loop {
-                    let notified = self.state.connected_notify.notified();
-                    if self.state.connections.load(Ordering::SeqCst) >= min_count {
-                        return;
-                    }
-                    notified.await;
-                }
-            })
-            .await
-            .unwrap();
-        }
-
-        async fn wait_for_publishes(&self, min_count: usize, timeout: Duration) {
-            tokio::time::timeout(timeout, async {
-                loop {
-                    let notified = self.state.publish_notify.notified();
-                    if self.state.publishes.lock().await.len() >= min_count {
-                        return;
-                    }
-                    notified.await;
-                }
-            })
-            .await
-            .unwrap();
-        }
-    }
-
-    impl Drop for FakeMqttBroker {
-        fn drop(&mut self) {
-            self.task.abort();
-        }
-    }
-
-    async fn read_remaining_length(stream: &mut TcpStream) -> std::io::Result<usize> {
-        let mut multiplier = 1usize;
-        let mut value = 0usize;
-        loop {
-            let mut b = [0u8; 1];
-            stream.read_exact(&mut b).await?;
-            value += ((b[0] & 0x7F) as usize) * multiplier;
-            if (b[0] & 0x80) == 0 {
-                return Ok(value);
-            }
-            multiplier *= 128;
-        }
-    }
-
-    fn read_mqtt_bytes(buf: &[u8], offset: &mut usize) -> Vec<u8> {
-        let len = u16::from_be_bytes([buf[*offset], buf[*offset + 1]]) as usize;
-        *offset += 2;
-        let data = buf[*offset..*offset + len].to_vec();
-        *offset += len;
-        data
-    }
-
-    fn parse_connect(body: &[u8]) -> CapturedConnect {
-        let mut offset = 0;
-        let _proto_name = read_mqtt_bytes(body, &mut offset);
-        let _proto_level = body[offset];
-        offset += 1;
-        let connect_flags = body[offset];
-        offset += 1;
-        let _keep_alive = u16::from_be_bytes([body[offset], body[offset + 1]]);
-        offset += 2;
-
-        let clean_session = (connect_flags & 0x02) != 0;
-        let has_will = (connect_flags & 0x04) != 0;
-        let will_qos = (connect_flags >> 3) & 0x03;
-        let has_password = (connect_flags & 0x40) != 0;
-        let has_username = (connect_flags & 0x80) != 0;
-
-        let client_id = String::from_utf8(read_mqtt_bytes(body, &mut offset)).unwrap();
-        let will = if has_will {
-            let topic = String::from_utf8(read_mqtt_bytes(body, &mut offset)).unwrap();
-            let payload = read_mqtt_bytes(body, &mut offset);
-            Some((topic, payload, will_qos))
-        } else {
-            None
-        };
-        let username = if has_username {
-            Some(String::from_utf8(read_mqtt_bytes(body, &mut offset)).unwrap())
-        } else {
-            None
-        };
-        let password = if has_password {
-            Some(read_mqtt_bytes(body, &mut offset))
-        } else {
-            None
-        };
-
-        CapturedConnect {
-            clean_session,
-            client_id,
-            will,
-            username,
-            password,
-        }
-    }
-
-    async fn handle_client(mut stream: TcpStream, state: Arc<BrokerState>) {
-        let mut conn_id: Option<usize> = None;
-        loop {
-            let mut header = [0u8; 1];
-            tokio::select! {
-                _ = state.drop_notify.notified() => break,
-                res = stream.read_exact(&mut header) => {
-                    if res.is_err() {
-                        break;
-                    }
-                }
-            }
-            let packet_type = header[0] & 0xF0;
-            let flags = header[0] & 0x0F;
-            let Ok(remaining_len) = read_remaining_length(&mut stream).await else {
-                break;
-            };
-            let mut body = vec![0u8; remaining_len];
-            if stream.read_exact(&mut body).await.is_err() {
-                break;
-            }
-
-            match packet_type {
-                0x10 => {
-                    let captured = parse_connect(&body);
-                    let session_present = if captured.clean_session {
-                        state.sessions.lock().await.remove(&captured.client_id);
-                        0x00
-                    } else if state.sessions.lock().await.insert(captured.client_id.clone()) {
-                        0x00
-                    } else {
-                        0x01
-                    };
-                    state.connects.lock().await.push(captured);
-                    if state.drop_next_before_connack.swap(false, Ordering::SeqCst) {
-                        break;
-                    }
-                    if stream.write_all(&[0x20, 0x02, session_present, 0x00]).await.is_err() {
-                        break;
-                    }
-                    let id = state.connections.fetch_add(1, Ordering::SeqCst) + 1;
-                    conn_id = Some(id);
-                    state.connected_notify.notify_waiters();
-                }
-                0x30 => {
-                    if state.blackhole_first_conn.load(Ordering::SeqCst) && conn_id == Some(1) {
-                        continue;
-                    }
-                    let qos = (flags >> 1) & 0x03;
-                    let mut offset = 0;
-                    let topic = String::from_utf8(read_mqtt_bytes(&body, &mut offset)).unwrap();
-                    if qos > 0 {
-                        let mid = &body[offset..offset + 2];
-                        offset += 2;
-                        if stream.write_all(&[0x40, 0x02, mid[0], mid[1]]).await.is_err() {
-                            break;
-                        }
-                    }
-                    let payload = body[offset..].to_vec();
-                    state.publishes.lock().await.push((topic, payload, qos));
-                    state.publish_notify.notify_waiters();
-                }
-                0xC0 => {
-                    if state.blackhole_first_conn.load(Ordering::SeqCst) && conn_id == Some(1) {
-                        continue;
-                    }
-                    if stream.write_all(&[0xD0, 0x00]).await.is_err() {
-                        break;
-                    }
-                }
-                0xE0 => break,
-                _ => {}
-            }
-        }
-    }
 
     fn test_config(port: u16) -> MqttConfig {
         MqttConfig {
@@ -424,12 +192,13 @@ mod tests {
         let conn = &connects[0];
         assert!(!conn.clean_session);
         assert_eq!(conn.client_id, "mqtt-ctrl1");
-        assert_eq!(conn.username.as_deref(), Some("alice"));
-        assert_eq!(conn.password.as_deref(), Some(b"secret".as_slice()));
-        let (will_topic, will_payload, will_qos) = conn.will.as_ref().unwrap();
-        assert_eq!(will_topic, "yar/001122334455/status");
-        assert_eq!(*will_qos, 1);
-        let decoded_will = Status::decode(will_payload.as_slice()).unwrap();
+        let login = conn.login.as_ref().unwrap();
+        assert_eq!(login.username, "alice");
+        assert_eq!(login.password, "secret");
+        let will = conn.last_will.as_ref().unwrap();
+        assert_eq!(will.topic, "yar/001122334455/status");
+        assert_eq!(will.qos, QoS::AtLeastOnce);
+        let decoded_will = Status::decode(will.message.as_ref()).unwrap();
         assert!(matches!(
             decoded_will.msg,
             Some(Msg::Disconnected(Disconnected {
@@ -453,8 +222,7 @@ mod tests {
         });
         broker2.wait_for_connections(1, Duration::from_secs(2)).await;
         let connects2 = broker2.state.connects.lock().await;
-        assert_eq!(connects2[0].username, None);
-        assert_eq!(connects2[0].password, None);
+        assert!(connects2[0].login.is_none());
         loop_task2.abort();
     }
 

@@ -1,5 +1,7 @@
 mod client;
 mod receiver;
+#[cfg(test)]
+pub(crate) mod test_broker;
 
 use std::time::Duration;
 
