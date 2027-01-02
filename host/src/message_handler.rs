@@ -734,7 +734,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_e2e_mqtt_client_graceful_disconnect_suppresses_last_will() {
-        let (_broker, client, client_task, handler_task, mut event_rx, _mac) =
+        let (broker, client, client_task, handler_task, mut event_rx, _mac) =
             setup_e2e_mqtt().await;
 
         let punch_time = DateTime::parse_from_rfc3339("2023-11-23T10:00:03.793+01:00").unwrap();
@@ -748,8 +748,10 @@ mod tests {
 
         // Graceful MQTT DISCONNECT suppresses the broker's Last Will
         client.disconnect().await.unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        broker.wait_for_disconnects(1, Duration::from_secs(2)).await;
         client_task.abort();
+        let _ = client_task.await;
+        drop(client);
 
         assert!(timeout(Duration::from_millis(150), event_rx.recv()).await.is_err());
 

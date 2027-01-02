@@ -27,6 +27,8 @@ pub(crate) struct BrokerState {
     pub sessions: Mutex<HashSet<String>>,
     pub subscriptions: Mutex<Vec<String>>,
     pub subscribe_notify: Notify,
+    pub disconnects: AtomicUsize,
+    pub disconnect_notify: Notify,
     subscribers: Mutex<HashMap<usize, SubscriberEntry>>,
     pub drop_next_before_connack: AtomicBool,
     pub blackhole_first_conn: AtomicBool,
@@ -96,6 +98,20 @@ impl FakeMqttBroker {
             loop {
                 let notified = self.state.subscribe_notify.notified();
                 if self.state.subscriptions.lock().await.len() >= min_count {
+                    return;
+                }
+                notified.await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    pub async fn wait_for_disconnects(&self, min_count: usize, timeout: Duration) {
+        tokio::time::timeout(timeout, async {
+            loop {
+                let notified = self.state.disconnect_notify.notified();
+                if self.state.disconnects.load(Ordering::SeqCst) >= min_count {
                     return;
                 }
                 notified.await;
@@ -198,7 +214,7 @@ async fn handle_client(mut stream: TcpStream, state: Arc<BrokerState>) {
                                 if let Some((topics, _)) = entry.as_deref_mut() {
                                     topics.insert(filter.path);
                                 }
-                                return_codes.push(SubscribeReasonCode::Success(QoS::AtMostOnce));
+                                return_codes.push(SubscribeReasonCode::Success(filter.qos));
                             }
                         }
                         let suback = Packet::SubAck(SubAck::new(subscribe.pkid, return_codes));
@@ -217,6 +233,8 @@ async fn handle_client(mut stream: TcpStream, state: Arc<BrokerState>) {
                     }
                     Packet::Disconnect => {
                         graceful_disconnect = true;
+                        state.disconnects.fetch_add(1, Ordering::SeqCst);
+                        state.disconnect_notify.notify_waiters();
                         break 'conn;
                     }
                     _ => {}
@@ -245,8 +263,8 @@ async fn handle_client(mut stream: TcpStream, state: Arc<BrokerState>) {
 
     if let Some(id) = conn_id {
         state.subscribers.lock().await.remove(&id);
-    }
-    if !graceful_disconnect && let Some(will) = last_will {
-        route_publish(&state, &will.topic, &will.message).await;
+        if !graceful_disconnect && let Some(will) = last_will {
+            route_publish(&state, &will.topic, &will.message).await;
+        }
     }
 }

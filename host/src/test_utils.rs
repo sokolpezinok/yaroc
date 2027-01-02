@@ -7,7 +7,7 @@ use std::fmt::Display;
 use tokio::sync::mpsc::Receiver;
 use tokio_stream::wrappers::ReceiverStream;
 use yaroc_common::proto::status::Msg;
-use yaroc_common::proto::{Disconnected, MiniCallHome, Punches, Status};
+use yaroc_common::proto::{MiniCallHome, Punches, Status};
 
 use crate::si_uart::SportIdentMessage;
 use crate::system_info::MacAddress;
@@ -30,13 +30,7 @@ pub fn mini_call_home_bytes(msg: MiniCallHome<'_>) -> Vec<u8> {
 
 /// Encodes a `Disconnected` status message into protobuf bytes.
 pub fn disconnected_bytes(client_name: &str) -> Vec<u8> {
-    encode_pb(Status {
-        msg: Some(Msg::Disconnected(Disconnected {
-            client_name,
-            ..Default::default()
-        })),
-        ..Default::default()
-    })
+    crate::mqtt::encode_disconnected_status(client_name)
 }
 
 /// Encodes a slice of raw punches into a `Punches` protobuf payload.

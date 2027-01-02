@@ -131,16 +131,17 @@ def validate_config(
                     )
 
     mqtt_client = client_config.get("mqtt", {})
-    if (
-        isinstance(mqtt_client, dict)
-        and mqtt_client.get("enable", False)
-        and mqtt_client.get("password") is not None
-        and mqtt_client.get("username") is None
-    ):
-        errors.append(
-            "Missing required field 'client.mqtt.username' "
-            "(required when client.mqtt.password is set)"
-        )
+    if isinstance(mqtt_client, dict) and mqtt_client.get("enable", False):
+        if mqtt_client.get("password") is not None and mqtt_client.get("username") is None:
+            errors.append(
+                "Missing required field 'client.mqtt.username' "
+                "(required when client.mqtt.password is set)"
+            )
+        elif mqtt_client.get("username") is not None and mqtt_client.get("password") is None:
+            errors.append(
+                "Missing required field 'client.mqtt.password' "
+                "(required when client.mqtt.username is set)"
+            )
 
     if errors:
         for err in errors:

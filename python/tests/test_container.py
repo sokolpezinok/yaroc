@@ -158,6 +158,24 @@ class TestContainer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cm.exception.code, 1)
         self.assertEqual(mock_logging_error.call_count, 3)
 
+    @patch("yaroc.utils.container.logging.error")
+    def test_validate_config_mqtt_incomplete_credentials(self, mock_logging_error):
+        with self.assertRaises(SystemExit) as cm:
+            validate_config({"client": {"mqtt": {"enable": True, "username": "alice"}}})
+        self.assertEqual(cm.exception.code, 1)
+        mock_logging_error.assert_called_once_with(
+            "Missing required field 'client.mqtt.password' "
+            "(required when client.mqtt.username is set)"
+        )
+        mock_logging_error.reset_mock()
+        with self.assertRaises(SystemExit) as cm:
+            validate_config({"client": {"mqtt": {"enable": True, "password": "secret"}}})
+        self.assertEqual(cm.exception.code, 1)
+        mock_logging_error.assert_called_once_with(
+            "Missing required field 'client.mqtt.username' "
+            "(required when client.mqtt.password is set)"
+        )
+
     @patch("yaroc.utils.container.logging.warning")
     def test_validate_config_warns_on_unknown_keys(self, mock_logging_warning):
         config = {
