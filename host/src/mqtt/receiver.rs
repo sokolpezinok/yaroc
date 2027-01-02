@@ -1,80 +1,21 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
-use femtopb::Message as _;
 use futures::Stream;
 use log::{error, info, warn};
 use meshtastic::protobufs::ServiceEnvelope;
 use prost::Message as _;
-use rumqttc::{AsyncClient, Event, MqttOptions, Packet, Publish, QoS};
+use rumqttc::{AsyncClient, Event, Packet, Publish, QoS};
 use uuid::Uuid;
 
-use yaroc_common::{
-    error::Error,
-    proto::{Disconnected, Status, status::Msg},
-};
+use yaroc_common::error::Error;
 
 use crate::meshtastic::{MESHTASTIC_MQTT_PREFIX, MeshtasticLog, SERIAL_APP};
 use crate::system_info::MacAddress;
 
-/// Configuration options for connecting to an MQTT broker.
-pub struct MqttConfig {
-    /// The URL/host of the MQTT broker.
-    pub url: String,
-    /// The port to connect to on the MQTT broker.
-    pub port: u16,
-    /// Optional username and password credentials.
-    pub credentials: Option<(String, String)>,
-    /// Keep-alive duration for the MQTT connection.
-    pub keep_alive: Duration,
-    /// Optional Meshtastic channel name to subscribe to.
-    pub meshtastic_channel: Option<String>,
-}
-
-impl Default for MqttConfig {
-    /// Returns the default MQTT configuration pointing to the EMQX public broker.
-    fn default() -> Self {
-        Self {
-            url: "broker.emqx.io".to_owned(),
-            port: 1883,
-            credentials: None,
-            keep_alive: Duration::from_secs(15),
-            meshtastic_channel: None,
-        }
-    }
-}
-
-impl MqttConfig {
-    /// Sets the username and password credentials for the connection.
-    pub fn set_credentials(&mut self, username: &str, password: &str) {
-        self.credentials = Some((username.to_owned(), password.to_owned()));
-    }
-}
-
-/// Represents messages received from MQTT topics.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Message {
-    /// Cellular status update containing the sender MAC, arrival timestamp, and raw payload.
-    CellularStatus(MacAddress, DateTime<Local>, Vec<u8>),
-    /// Punches data containing the sender MAC, arrival timestamp, and raw payload.
-    Punches(MacAddress, DateTime<Local>, Vec<u8>),
-    /// Meshtastic raw serial message with arrival timestamp and raw payload.
-    MeshtasticSerial(MacAddress, DateTime<Local>, Vec<u8>),
-    /// Meshtastic status update containing the sender MAC, arrival timestamp, and raw payload.
-    MeshtasticStatus(MacAddress, DateTime<Local>, Vec<u8>),
-}
-
-impl Message {
-    /// Returns the sender/gateway MAC address of this message.
-    pub fn mac_address(&self) -> MacAddress {
-        match self {
-            Message::CellularStatus(mac, _, _)
-            | Message::Punches(mac, _, _)
-            | Message::MeshtasticSerial(mac, _, _)
-            | Message::MeshtasticStatus(mac, _, _) => *mac,
-        }
-    }
-}
+use super::{
+    Message, MqttConfig, encode_disconnected_status, punch_topic, status_topic, will_topic,
+};
 
 /// Builds the list of MQTT topics to subscribe to for the given MAC addresses.
 fn topics<'a, I: Iterator<Item = &'a MacAddress>>(
@@ -84,9 +25,10 @@ fn topics<'a, I: Iterator<Item = &'a MacAddress>>(
     let mut topics = Vec::new();
     for mac in macs {
         if mac.is_full() {
-            topics.push(format!("yar/{mac}/status"));
-            topics.push(format!("yar/{mac}/p"));
-            topics.push(format!("yar/{mac}/will"));
+            let mac_str = mac.to_string();
+            topics.push(status_topic(&mac_str));
+            topics.push(punch_topic(&mac_str));
+            topics.push(will_topic(&mac_str));
         } else {
             topics.push(format!("yar/2/e/serial/!{mac}"));
             if let Some(meshtastic_channel) = meshtastic_channel {
@@ -159,11 +101,7 @@ impl MqttReceiver {
         impl Stream<Item = crate::Result<Message>> + Send + 'static,
     ) {
         let client_id = format!("yaroc-{}", Uuid::new_v4());
-        let mut mqttoptions = MqttOptions::new(client_id, &config.url, config.port);
-        mqttoptions.set_keep_alive(config.keep_alive);
-        if let Some((username, password)) = config.credentials {
-            mqttoptions.set_credentials(username, password);
-        }
+        let mqttoptions = config.to_mqtt_options(client_id);
 
         let (client, event_loop) = AsyncClient::new(mqttoptions, 128);
         let topics = topics(macs, config.meshtastic_channel.as_deref());
@@ -251,15 +189,8 @@ impl MqttReceiver {
                 "status" => Ok(Message::CellularStatus(mac_address, now, payload.into())),
                 "p" => Ok(Message::Punches(mac_address, now, payload.into())),
                 "will" => {
-                    let status = Status {
-                        msg: Some(Msg::Disconnected(Disconnected {
-                            client_name: str::from_utf8(payload).map_err(|_| Error::ParseError)?,
-                            ..Default::default()
-                        })),
-                        ..Default::default()
-                    };
-                    let mut payload = vec![0; status.encoded_len()];
-                    status.encode(&mut payload.as_mut_slice()).unwrap();
+                    let client_name = str::from_utf8(payload).map_err(|_| Error::ParseError)?;
+                    let payload = encode_disconnected_status(client_name);
                     Ok(Message::CellularStatus(mac_address, now, payload))
                 }
                 _ => Err(Error::ValueError.into()),
@@ -292,6 +223,7 @@ impl MqttReceiver {
 #[cfg(test)]
 mod test {
     use super::*;
+    use rumqttc::MqttOptions;
 
     #[test]
     fn test_topics() {
