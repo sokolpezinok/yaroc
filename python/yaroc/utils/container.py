@@ -6,10 +6,10 @@ from typing import Any, Dict, Literal
 
 from ..clients.client import Client, ClientGroup
 from ..clients.mop import MopClient
-from ..clients.mqtt import MqttClient, SIM7020MqttClient
+from ..clients.mqtt import BROKER_PORT, BROKER_URL, SIM7020MqttClient
 from ..clients.roc import RocClient
 from ..clients.sirap import SirapClient
-from ..rs import MessageHandler, MessageHandlerBuilder, SerialClient
+from ..rs import MessageHandler, MessageHandlerBuilder, MqttClient, MqttConfig, SerialClient
 from ..utils.async_serial import AsyncATCom
 
 
@@ -224,7 +224,14 @@ async def create_clients(
         mqtt_cfg = client_config.get("mqtt", {})
         if mqtt_cfg.get("enable", False):
             logging.info("Enabled MQTT client")
-            clients.append(MqttClient(config["hostname"], config["mac_address"], mqtt_cfg))
+            mqtt_config = MqttConfig()
+            mqtt_config.url = mqtt_cfg.get("broker_url", BROKER_URL)
+            mqtt_config.port = mqtt_cfg.get("broker_port", BROKER_PORT)
+            username = mqtt_cfg.get("username")
+            password = mqtt_cfg.get("password")
+            if username is not None and password is not None:
+                mqtt_config.credentials = (username, password)
+            clients.append(MqttClient(config["hostname"], config["mac_address"], mqtt_config))
         roc_cfg = client_config.get("roc", {})
         if roc_cfg.get("enable", False):
             logging.info("Enabled ROC client")

@@ -5,7 +5,6 @@ import signal
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from yaroc.clients.mqtt import MqttClient
 from yaroc.clients.roc import RocClient
 
 from ..clients.client import ClientGroup
@@ -17,6 +16,7 @@ from ..rs import (
     MeshtasticLog,
     MeshtasticPunches,
     MessageHandler,
+    MqttClient,
     SiPunch,
     SiPunchLog,
 )
